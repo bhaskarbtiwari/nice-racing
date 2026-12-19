@@ -32,6 +32,7 @@
         </div>
         <div class="row"><span>Track</span><button id="trackBtn" class="pick" type="button"></button></div>
         <small id="trackInfo"></small>
+        <div class="row" id="careerRow"><span id="coins"></span><button id="storeBtn" type="button">Car store</button></div>
         <div class="row"><span id="car1Label">Your car</span><select id="car1Select"></select></div>
         <div class="cstat" id="car1Stats"></div>
         <div class="row" id="car2Row"><span id="car2Label">Computer car</span><select id="car2Select"></select></div>
@@ -85,6 +86,14 @@
         <h2>Select track</h2>
         <div id="trackGrid"></div>
         <button id="pickerBack" type="button">Back</button>
+      </div>
+    </div>
+    <div id="store">
+      <div id="storeBox">
+        <h2>Car store</h2>
+        <p>You have <b id="storeCoins"></b>. Win races in 1 Player to earn more. The computer gets a faster car as you win.</p>
+        <div id="storeGrid"></div>
+        <button id="storeBack" type="button">Back</button>
       </div>
     </div>
     <div id="overlay">

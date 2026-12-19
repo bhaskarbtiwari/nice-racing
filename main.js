@@ -112,6 +112,38 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Career (1 player): you own the slowest car, win coins by racing and buy faster cars in the store. The computer's car
+  // moves one step up the ladder with every win, but never past your best car. 2 players and online have every car.
+  // ---------------------------------------------------------------------------
+  const LADDER = Object.keys(CARS).sort((a, b) => statsFor(a).top - statsFor(b).top || statsFor(a).accel - statsFor(b).accel); // slowest first
+  const priceOf = id => { const i = LADDER.indexOf(id); return Math.round(400 * i * (1 + i / 19) / 50) * 50; };
+  const CAREER_KEY = 'racing-career';
+  const career = loadCareer();
+  function loadCareer() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(CAREER_KEY)); } catch (e) { /* no storage or damaged data: start afresh */ }
+    const count = v => Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+    const owned = LADDER.filter((id, i) => i === 0 || (d && Array.isArray(d.owned) && d.owned.includes(id)));
+    return { coins: count(d && d.coins), wins: count(d && d.wins), owned, car: d && owned.includes(d.car) ? d.car : owned[0] };
+  }
+  function saveCareer() { try { localStorage.setItem(CAREER_KEY, JSON.stringify(career)); } catch (e) { /* private window: progress lasts until the page closes */ } }
+  const rivalCar = () => LADDER[Math.min(career.wins, Math.max(...career.owned.map(id => LADDER.indexOf(id))))];
+  function useCareerCars() { sel.car1 = career.car; sel.car2 = rivalCar(); }
+  const coinText = n => n.toLocaleString('en-US') + ' coins';
+
+  // prize for a finished race: longer races and faster rivals pay more, losing still pays a third.
+  function payCareer(won) {
+    if (!career.owned.includes(sel.car1)) return ''; // a car picked from the console earns nothing
+    const before = rivalCar();
+    const prize = Math.round(100 * laps * trackLength / 1000 * (1 + 0.25 * LADDER.indexOf(before)) * (won ? 1 : 1 / 3) / 10) * 10;
+    career.coins += prize; if (won) career.wins++;
+    sel.car2 = rivalCar(); // loaded when the next race starts
+    saveCareer(); refreshMenuLabels();
+    return '<br><b class="prize">+' + coinText(prize) + '</b> &nbsp; (you have ' + coinText(career.coins) + ')' +
+      (sel.car2 !== before ? '<br>The computer moves up to the ' + CARS[sel.car2].name : '');
+  }
+
+  // ---------------------------------------------------------------------------
   // Game state
   // ---------------------------------------------------------------------------
   const carState = {
@@ -145,7 +177,7 @@
   // 1 = you against a computer driver (full screen), 2 = two humans on a split screen
   let mode = 1;
   let laps = 3;
-  const sel = { mode: 1, track: 'circuit', car1: DEFAULT_CAR, car2: DEFAULT_CAR, laps: 3 };
+  const sel = { mode: 1, track: 'circuit', car1: career.car, car2: rivalCar(), laps: 3 };
   const nameOf = i => mode === 1 ? (i === 0 ? 'You' : 'Computer') : 'Player ' + (i + 1);
   const singleView = () => mode !== 2 || race.phase === 'menu';
   const activePlayers = () => mode === 3 ? [players[0]] : players; // online: one local car, the others are remote
@@ -715,6 +747,7 @@
     if (e.repeat) return;
     const cr = document.getElementById('credits');
     if (e.code === 'Escape' && cr && cr.style.display === 'flex') { e.preventDefault(); cr.style.display = 'none'; }
+    else if (e.code === 'Escape' && storeOpen()) { e.preventDefault(); toggleStore(false); }
     else if (e.code === 'Escape' && pickerOpen()) { e.preventDefault(); togglePicker(false); }
     else if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); togglePause(); }
     else if (e.code === 'KeyR') respawn(players[0]);
@@ -950,6 +983,9 @@
     const menu = document.getElementById('menu'); if (menu) menu.style.display = 'none';
   }
 
+  // restart button: the computer may have a new car since the last race, so load the cars first
+  function nextRace() { applySelection().then(() => { if (race.phase !== 'menu') startRace(); }); }
+
   function showMenu() {
     mode = sel.mode;
     syncModeClasses();
@@ -1108,22 +1144,65 @@
     return applyChain;
   }
 
-  // small stat bars under each car choice; the best car in each row fills the bar
-  function renderCarStats() {
+  // small stat bars under each car choice and in the store; the best car in each row fills the bar
+  function carStatsHtml(car) {
     const best = { top: 310, accel: 36, handling: 1 };
     const handling = c => Math.min(1, (c.lock / 0.115) * 0.6 + (c.response / 9) * 0.4);
+    const c = statsFor(car), bar = (label, v) => '<div class="bar"><span>' + label + '</span><u><i style="width:' + Math.round(Math.min(1, v) * 100) + '%"></i></u></div>';
+    return '<div class="top"><span>' + CARS[car].name + '</span><b>' + c.top + ' km/h</b></div>' +
+      bar('Top speed', c.top / best.top) + bar('Acceleration', c.accel / best.accel) + bar('Handling', handling(c) / best.handling);
+  }
+  function renderCarStats() {
     [['car1Stats', sel.car1], ['car2Stats', sel.car2]].forEach(([id, car]) => {
       const el = document.getElementById(id); if (!el) return;
-      const c = statsFor(car), bar = (label, v) => '<div class="bar"><span>' + label + '</span><u><i style="width:' + Math.round(Math.min(1, v) * 100) + '%"></i></u></div>';
-      el.innerHTML = '<div class="top"><span>' + CARS[car].name + '</span><b>' + c.top + ' km/h</b></div>' +
-        bar('Top speed', c.top / best.top) + bar('Acceleration', c.accel / best.accel) + bar('Handling', handling(c) / best.handling);
+      el.innerHTML = carStatsHtml(car);
+    });
+  }
+
+  // car lists: in 1 player only the cars you own, and the computer's car is set by your progress
+  function fillCarSelects() {
+    [['car1Select', sel.car1], ['car2Select', sel.car2]].forEach(([id, car], i) => {
+      const el = document.getElementById(id); if (!el) return;
+      const ids = sel.mode !== 1 ? Object.keys(CARS) : i ? [car] : LADDER.filter(k => k === car || career.owned.includes(k));
+      el.innerHTML = ids.map(k => '<option value="' + k + '">' + CARS[k].name + '</option>').join('');
+      el.value = car; el.disabled = sel.mode === 1 && i === 1;
+    });
+  }
+
+  // car store: one card per car, slowest first
+  function toggleStore(open) {
+    const el = document.getElementById('store'); if (!el) return;
+    if (open) renderStore();
+    el.style.display = open ? 'flex' : 'none';
+  }
+  const storeOpen = () => { const el = document.getElementById('store'); return !!el && el.style.display === 'flex'; };
+
+  function renderStore() {
+    const grid = document.getElementById('storeGrid'); if (!grid) return;
+    document.getElementById('storeCoins').textContent = coinText(career.coins);
+    grid.innerHTML = '';
+    LADDER.forEach(id => {
+      const owned = career.owned.includes(id), price = priceOf(id), driving = career.car === id;
+      const card = document.createElement('div'); card.className = 'scard' + (driving ? ' on' : '');
+      card.innerHTML = '<img src="models/thumbs/' + id + '.webp" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'"><div class="cstat">' + carStatsHtml(id) + '</div>';
+      const b = document.createElement('button'); b.type = 'button';
+      b.textContent = driving ? 'Driving' : owned ? 'Drive' : career.coins >= price ? 'Buy for ' + coinText(price) : coinText(price) + ' (' + (price - career.coins).toLocaleString('en-US') + ' to go)';
+      b.disabled = driving || (!owned && career.coins < price);
+      b.addEventListener('click', () => {
+        if (!owned) { career.coins -= price; career.owned.push(id); }
+        career.car = id; saveCareer(); useCareerCars();
+        refreshMenuLabels(); renderStore(); applySelection();
+      });
+      card.appendChild(b); grid.appendChild(card);
     });
   }
 
   function refreshMenuLabels() {
-    renderCarStats();
+    renderCarStats(); fillCarSelects();
     const $ = id => document.getElementById(id);
     if ($('car1Label')) $('car1Label').textContent = sel.mode === 2 ? 'Player 1 car' : 'Your car';
+    if ($('coins')) $('coins').textContent = coinText(career.coins);
+    if ($('careerRow')) $('careerRow').style.display = sel.mode === 1 ? '' : 'none';
     if ($('car2Label')) $('car2Label').textContent = sel.mode === 1 ? 'Computer car' : 'Player 2 car';
     const t = TRACKS[sel.track];
     if ($('trackInfo')) $('trackInfo').textContent = t.desc;
@@ -1209,25 +1288,25 @@
       el.value = String(value);
     };
     buildTrackPicker();
-    const carEntries = Object.entries(CARS).map(([k, c]) => [k, c.name]);
-    fill('car1Select', carEntries, sel.car1); fill('car2Select', carEntries, sel.car2);
     fill('lapsSelect', [[1, '1 lap'], [3, '3 laps'], [5, '5 laps']], sel.laps);
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
     document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => {
       const prev = sel.mode; sel.mode = Number(b.dataset.v);
       if (prev === 3 && sel.mode !== 3 && NET.peer) leaveRoom();
+      if (sel.mode === 1) useCareerCars();
       refreshMenuLabels(); b.blur();
-      if ((prev === 3) !== (sel.mode === 3)) applySelection(); // online uses one car, the others use two
+      if (prev !== sel.mode) applySelection(); // online uses one car, the others use two
     }));
-    on('car1Select', 'change', e => { sel.car1 = e.target.value; renderCarStats(); applySelection(); onOwnCarChanged(); e.target.blur(); });
+    on('car1Select', 'change', e => { sel.car1 = e.target.value; if (sel.mode === 1 && career.owned.includes(sel.car1)) { career.car = sel.car1; saveCareer(); } renderCarStats(); applySelection(); onOwnCarChanged(); e.target.blur(); });
     on('car2Select', 'change', e => { sel.car2 = e.target.value; renderCarStats(); applySelection(); e.target.blur(); });
     on('lapsSelect', 'change', e => { sel.laps = Number(e.target.value); if (NET.isHost) broadcastLobby(); e.target.blur(); });
     const click = (id, fn) => on(id, 'click', e => { e.currentTarget.blur(); fn(); });
     click('startBtn', () => { if (loading) return; if (mode === 3) hostStartRace(); else startRace(); });
-    click('resetBtn', () => { if (race.phase !== 'menu') startRace(); });
-    click('restartBtn', startRace); click('resumeBtn', togglePause);
+    click('resetBtn', () => { if (race.phase !== 'menu') nextRace(); });
+    click('restartBtn', nextRace); click('resumeBtn', togglePause);
     click('menuBtn', showMenu); click('menuBtn2', showMenu);
     click('trackBtn', () => togglePicker(true)); click('pickerBack', () => togglePicker(false));
+    click('storeBtn', () => toggleStore(true)); click('storeBack', () => toggleStore(false));
     initOnlineMenu();
     click('creditsBtn', showCredits); click('creditsClose', () => { document.getElementById('credits').style.display = 'none'; });
     refreshMenuLabels();
@@ -1843,7 +1922,7 @@
       const order = players.map((p, i) => ({ i, r: p.race })).sort((a, b) => (a.r.finish ?? Infinity) - (b.r.finish ?? Infinity));
       const title = mode === 1 ? (order[0].i === 0 ? 'You win!' : 'Computer wins') : 'Player ' + (order[0].i + 1) + ' wins';
       showOverlay(title, order.map((o, k) => (k + 1) + '. ' + nameOf(o.i) + ' &nbsp; ' +
-        (o.r.finish != null ? fmt(o.r.finish) + ' &nbsp; (best lap ' + fmt(o.r.best) + ')' : 'still racing')).join('<br>'));
+        (o.r.finish != null ? fmt(o.r.finish) + ' &nbsp; (best lap ' + fmt(o.r.best) + ')' : 'still racing')).join('<br>') + (mode === 1 ? payCareer(order[0].i === 0) : ''));
     }
   }
 
@@ -1858,7 +1937,7 @@
 
   // export API
   Object.assign(window._CAR_DEMO, {
-    update: updateCar, state: carState, reset: resetCar, step, race, players, ai: AI, tracks: TRACKS, cars: CARS, sel,
+    update: updateCar, state: carState, reset: resetCar, step, race, players, ai: AI, tracks: TRACKS, cars: CARS, sel, career: { state: career, ladder: LADDER, priceOf, rivalCar },
     start, checkTracks, showMenu, obstacles: () => obstacles, touch: { tilt, tiltDegrees, toggleTilt, setTilt, applyTilt },
     net: { NET, remotes, createRoom, joinRoom, leaveRoom, hostStartRace, tick: () => netTick(), updateRemotes: dt => updateRemotes(dt) },
     track: () => ({ points: trackPts, tangents: trackTan, halfWidth: trackHalfWidth, laps, vmax: trackVmax, ds: trackDs }),

@@ -10,6 +10,11 @@ Three.js racing game: 1 player vs a computer driver, 2 players on a split screen
 - `tests/*.js`: Puppeteer scripts
 - `agents/`: unrelated checkout, ignore
 
+## Career and store
+- 1 player is a career: you start with the slowest car, races pay coins, and the Car store sells the rest. 2 players and online have every car unlocked
+- `LADDER` (cars by `CAR_STATS` speed) sets the store order, `priceOf` the prices and `rivalCar` the computer's car: one step up per win, never past your best car. Progress is in `localStorage` (`racing-career`)
+- Store pictures are `models/thumbs/<car id>.webp`. After adding a car run `node tests/make_thumbs.js`
+
 ## Tracks
 Six tracks. A track is a closed curve through `points` ([x, z] metres) plus `halfWidth` and a theme (`THEMES`: ground, sky, fog, light, scenery type). The picker cards are built from `TRACKS`, so a new entry appears there automatically. After editing or adding one, run `_CAR_DEMO.checkTracks()` in the console: `clearance` must exceed `needClearance`, and `minRadius` should stay above ~7 m. Scenery is solid: every tree, rock, pillar, building and gate post becomes an entry in `obstacles` when the track is built (see `addProps`), so a new scenery type needs an obstacle shape there too. The computer driver brakes from the curvature automatically, so no per-track tuning.
 
@@ -26,7 +31,7 @@ Six tracks. A track is a closed curve through `points` ([x, z] metres) plus `hal
 - Tilt steering: the TILT button turns the phone into a steering wheel (`tilt`, `tiltDegrees`, `applyTilt` in `main.js`). It reads `deviceorientation`, needs https and, on iPhones, a motion permission asked from the tap. Whatever position the phone is in when a race starts counts as straight ahead (the ◎ button resets it). It sets `controls.steer` (analog, positive = left). Test with `_CAR_DEMO.touch` and synthetic `DeviceOrientationEvent`s
 
 ## Console API (`window._CAR_DEMO`)
-`start({mode, track, car1, car2, laps})` applies choices and starts a race. `step(dt)` advances the game without a browser frame. Also `net` (online state and helpers), `race`, `players`, `sel`, `tracks`, `cars`, `track()`, `checkTracks()`, `ai` (`skill`, `brake`), `reset`, `showMenu`, `loadModel(name)`, `simulate`.
+`start({mode, track, car1, car2, laps})` applies choices and starts a race. `step(dt)` advances the game without a browser frame. Also `net` (online state and helpers), `race`, `players`, `sel`, `tracks`, `cars`, `track()`, `checkTracks()`, `ai` (`skill`, `brake`), `career` (`state`, `ladder`, `priceOf`, `rivalCar`), `reset`, `showMenu`, `loadModel(name)`, `simulate`.
 
 ## Controls
 1 player and online: WASD or arrow keys, Space handbrake, R or Enter back to track (in 1 player, player 2 is the computer; online, the other cars are other people). 2 players: P1 WASD, Space, R; P2 arrow keys, Right Shift, Enter. Esc or P: pause.

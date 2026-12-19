@@ -9,7 +9,7 @@
     console.log('Navigating to', url);
     await page.goto(url, { waitUntil: 'load', timeout: 10000 });
     // wait for car demo to be ready
-    await page.waitForFunction('window._CAR_DEMO && window._CAR_DEMO.reset && window._CAR_DEMO.simulate', { timeout: 10000 });
+    await page.waitForFunction('window._CAR_DEMO && window._CAR_DEMO.car && window._CAR_DEMO.simulate', { timeout: 10000 });
     console.log('Car demo available. Resetting...');
     await page.evaluate(() => { window._CAR_DEMO.reset(); });
 

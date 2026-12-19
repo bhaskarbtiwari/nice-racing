@@ -131,7 +131,7 @@ body.touch #ui .hint,body.touch #resetBtn{display:none}
 
 /* ---- small screens: the menu fills the screen and scrolls ---- */
 html,body{overscroll-behavior:none}
-#menuBox,#pickerBox,#creditsBox,#overlayBox{touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#menuBox,#pickerBox,#storeBox,#creditsBox,#overlayBox{touch-action:pan-y;-webkit-overflow-scrolling:touch}
 #menuBox{max-height:94vh;overflow-y:auto}
 @media (max-width:820px),(max-height:560px){
   #menu{padding-left:0;justify-content:center;background:rgba(8,12,20,.9)}
@@ -154,3 +154,21 @@ body.tilt #tiltGauge{display:block}
 #tiltDot{position:absolute;top:-4px;left:50%;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#ffd24a}
 #toast{display:none;position:absolute;left:50%;bottom:28%;transform:translateX(-50%);z-index:60;max-width:80vw;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.82);color:#fff;font-size:14px;text-align:center;pointer-events:none}
 body.touch #ui{left:8px;transform:none}
+
+/* ---- car store ---- */
+#menuBox #coins{color:#ffd24a;font-size:16px;font-weight:bold}
+#store{position:absolute;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(6,9,15,.88)}
+#storeBox{box-sizing:border-box;width:min(1000px,94vw);max-height:92vh;overflow:auto;padding:22px 26px;border-radius:12px;background:#1c1f26;color:#fff;text-align:center}
+#storeBox h2{margin:0 0 6px;font-size:26px}
+#storeBox p{margin:0 0 16px;font-size:14px;color:#cfd3da}
+#storeCoins,.prize{color:#ffd24a}
+#storeGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;text-align:left}
+.scard{display:flex;flex-direction:column;padding:10px;border:2px solid #2f3544;border-radius:10px;background:#11141b}
+.scard.on{border-color:#ffd24a}
+.scard img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+.scard .cstat{margin:6px 0 10px;flex:1}
+.scard .top{font-size:13px;gap:8px}
+.scard .top b{white-space:nowrap}
+#storeBox button{padding:9px 12px;font-size:14px;border:0;border-radius:6px;background:#ffd24a;color:#111;cursor:pointer}
+#storeBox button:disabled{background:#2a303d;color:#aab1be;cursor:default}
+#storeBack{margin-top:18px}
