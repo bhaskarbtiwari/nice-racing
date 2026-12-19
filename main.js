@@ -112,8 +112,8 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Career (1 player): you own the slowest car, win coins by racing and buy faster cars in the store. The computer's car
-  // moves one step up the ladder with every win, but never past your best car. 2 players and online have every car.
+  // Career (mode 1 with sel.career set): you own the slowest car, win coins by racing and buy faster cars in the store. The computer's car
+  // moves one step up the ladder with every win, but never past your best car. The other modes have every car.
   // ---------------------------------------------------------------------------
   const LADDER = Object.keys(CARS).sort((a, b) => statsFor(a).top - statsFor(b).top || statsFor(a).accel - statsFor(b).accel); // slowest first
   const priceOf = id => { const i = LADDER.indexOf(id); return Math.round(400 * i * (1 + i / 19) / 50) * 50; };
@@ -129,11 +129,17 @@
   function saveCareer() { try { localStorage.setItem(CAREER_KEY, JSON.stringify(career)); } catch (e) { /* private window: progress lasts until the page closes */ } }
   const rivalCar = () => LADDER[Math.min(career.wins, Math.max(...career.owned.map(id => LADDER.indexOf(id))))];
   function useCareerCars() { sel.car1 = career.car; sel.car2 = rivalCar(); }
+  const inCareer = () => sel.mode === 1 && sel.career;
+  let freeCars = [DEFAULT_CAR, DEFAULT_CAR]; // the cars picked outside the career, put back when you leave it
+  function setCareer(on) {
+    if (on === sel.career) return;
+    if (on) { freeCars = [sel.car1, sel.car2]; useCareerCars(); } else [sel.car1, sel.car2] = freeCars;
+    sel.career = on;
+  }
   const coinText = n => n.toLocaleString('en-US') + ' coins';
 
   // prize for a finished race: longer races and faster rivals pay more, losing still pays a third.
   function payCareer(won) {
-    if (!career.owned.includes(sel.car1)) return ''; // a car picked from the console earns nothing
     const before = rivalCar();
     const prize = Math.round(100 * laps * trackLength / 1000 * (1 + 0.25 * LADDER.indexOf(before)) * (won ? 1 : 1 / 3) / 10) * 10;
     career.coins += prize; if (won) career.wins++;
@@ -177,7 +183,7 @@
   // 1 = you against a computer driver (full screen), 2 = two humans on a split screen
   let mode = 1;
   let laps = 3;
-  const sel = { mode: 1, track: 'circuit', car1: career.car, car2: rivalCar(), laps: 3 };
+  const sel = { mode: 1, career: true, track: 'circuit', car1: career.car, car2: rivalCar(), laps: 3 };
   const nameOf = i => mode === 1 ? (i === 0 ? 'You' : 'Computer') : 'Player ' + (i + 1);
   const singleView = () => mode !== 2 || race.phase === 'menu';
   const activePlayers = () => mode === 3 ? [players[0]] : players; // online: one local car, the others are remote
@@ -1159,13 +1165,13 @@
     });
   }
 
-  // car lists: in 1 player only the cars you own, and the computer's car is set by your progress
+  // car lists: in the career only the cars you own, and the computer's car is set by your progress
   function fillCarSelects() {
     [['car1Select', sel.car1], ['car2Select', sel.car2]].forEach(([id, car], i) => {
       const el = document.getElementById(id); if (!el) return;
-      const ids = sel.mode !== 1 ? Object.keys(CARS) : i ? [car] : LADDER.filter(k => k === car || career.owned.includes(k));
+      const ids = !inCareer() ? Object.keys(CARS) : i ? [car] : LADDER.filter(k => k === car || career.owned.includes(k));
       el.innerHTML = ids.map(k => '<option value="' + k + '">' + CARS[k].name + '</option>').join('');
-      el.value = car; el.disabled = sel.mode === 1 && i === 1;
+      el.value = car; el.disabled = inCareer() && i === 1;
     });
   }
 
@@ -1202,13 +1208,13 @@
     const $ = id => document.getElementById(id);
     if ($('car1Label')) $('car1Label').textContent = sel.mode === 2 ? 'Player 1 car' : 'Your car';
     if ($('coins')) $('coins').textContent = coinText(career.coins);
-    if ($('careerRow')) $('careerRow').style.display = sel.mode === 1 ? '' : 'none';
+    if ($('careerRow')) $('careerRow').style.display = inCareer() ? '' : 'none';
     if ($('car2Label')) $('car2Label').textContent = sel.mode === 1 ? 'Computer car' : 'Player 2 car';
     const t = TRACKS[sel.track];
     if ($('trackInfo')) $('trackInfo').textContent = t.desc;
     if ($('trackBtn')) $('trackBtn').textContent = t.name;
     document.querySelectorAll('.tcard').forEach(c => c.classList.toggle('on', c.dataset.key === sel.track));
-    document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', Number(b.dataset.v) === sel.mode));
+    document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', Number(b.dataset.v) === sel.mode && ('career' in b.dataset) === inCareer()));
     mode = sel.mode;
     syncModeClasses();
     const online = sel.mode === 3, guest = online && !!NET.peer && !NET.isHost;
@@ -1291,13 +1297,12 @@
     fill('lapsSelect', [[1, '1 lap'], [3, '3 laps'], [5, '5 laps']], sel.laps);
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
     document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => {
-      const prev = sel.mode; sel.mode = Number(b.dataset.v);
+      const prev = sel.mode, wasCareer = sel.career; sel.mode = Number(b.dataset.v); setCareer('career' in b.dataset);
       if (prev === 3 && sel.mode !== 3 && NET.peer) leaveRoom();
-      if (sel.mode === 1) useCareerCars();
       refreshMenuLabels(); b.blur();
-      if (prev !== sel.mode) applySelection(); // online uses one car, the others use two
+      if (prev !== sel.mode || wasCareer !== sel.career) applySelection(); // online uses one car, the others use two
     }));
-    on('car1Select', 'change', e => { sel.car1 = e.target.value; if (sel.mode === 1 && career.owned.includes(sel.car1)) { career.car = sel.car1; saveCareer(); } renderCarStats(); applySelection(); onOwnCarChanged(); e.target.blur(); });
+    on('car1Select', 'change', e => { sel.car1 = e.target.value; if (inCareer()) { career.car = sel.car1; saveCareer(); } renderCarStats(); applySelection(); onOwnCarChanged(); e.target.blur(); });
     on('car2Select', 'change', e => { sel.car2 = e.target.value; renderCarStats(); applySelection(); e.target.blur(); });
     on('lapsSelect', 'change', e => { sel.laps = Number(e.target.value); if (NET.isHost) broadcastLobby(); e.target.blur(); });
     const click = (id, fn) => on(id, 'click', e => { e.currentTarget.blur(); fn(); });
@@ -1814,9 +1819,10 @@
     console.log('simulate done. pos=', c.obj.position, 'speed=', carState.speed, 'onTrack=', carState.onTrack);
   };
 
-  // set the menu choices, apply them and start the race. opts: { mode, track, car1, car2, laps }
+  // set the menu choices, apply them and start the race. opts: { mode, career, track, car1, car2, laps }
   async function start(opts = {}) {
     if (opts.mode) sel.mode = opts.mode;
+    if (opts.mode || opts.career || opts.car1 || opts.car2) setCareer(!!opts.career);
     if (opts.track && TRACKS[opts.track]) sel.track = opts.track;
     if (opts.car1 && CARS[opts.car1]) sel.car1 = opts.car1;
     if (opts.car2 && CARS[opts.car2]) sel.car2 = opts.car2;
@@ -1922,7 +1928,7 @@
       const order = players.map((p, i) => ({ i, r: p.race })).sort((a, b) => (a.r.finish ?? Infinity) - (b.r.finish ?? Infinity));
       const title = mode === 1 ? (order[0].i === 0 ? 'You win!' : 'Computer wins') : 'Player ' + (order[0].i + 1) + ' wins';
       showOverlay(title, order.map((o, k) => (k + 1) + '. ' + nameOf(o.i) + ' &nbsp; ' +
-        (o.r.finish != null ? fmt(o.r.finish) + ' &nbsp; (best lap ' + fmt(o.r.best) + ')' : 'still racing')).join('<br>') + (mode === 1 ? payCareer(order[0].i === 0) : ''));
+        (o.r.finish != null ? fmt(o.r.finish) + ' &nbsp; (best lap ' + fmt(o.r.best) + ')' : 'still racing')).join('<br>') + (inCareer() ? payCareer(order[0].i === 0) : ''));
     }
   }
 
@@ -1941,7 +1947,7 @@
     start, checkTracks, showMenu, obstacles: () => obstacles, touch: { tilt, tiltDegrees, toggleTilt, setTilt, applyTilt },
     net: { NET, remotes, createRoom, joinRoom, leaveRoom, hostStartRace, tick: () => netTick(), updateRemotes: dt => updateRemotes(dt) },
     track: () => ({ points: trackPts, tangents: trackTan, halfWidth: trackHalfWidth, laps, vmax: trackVmax, ds: trackDs }),
-    setMode: m => { sel.mode = m; refreshMenuLabels(); startRace(); },
+    setMode: m => { sel.mode = m; setCareer(false); refreshMenuLabels(); startRace(); },
     // load one model for both cars (kept for the test scripts)
     loadModel: async name => { await start({ car1: name, car2: name }); },
     focus: function() { try { focusCameraOnCar(); } catch(e) { console.warn(e); } }

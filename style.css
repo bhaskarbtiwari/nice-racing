@@ -36,7 +36,7 @@ canvas{display:block}
 #menuBox .row>span{color:#cfd3da;white-space:nowrap}
 #menuBox select{flex:1;max-width:210px;padding:6px 8px;border-radius:6px;border:1px solid #3a4150;background:#11141b;color:#fff;font-size:14px}
 #menuBox .seg{display:flex;gap:4px}
-#menuBox .seg button{margin:0;padding:6px 12px;background:#2a303d;color:#cfd3da}
+#menuBox .seg button{margin:0;padding:6px 8px;white-space:nowrap;background:#2a303d;color:#cfd3da}
 #menuBox .seg button.on{background:#ffd24a;color:#111;font-weight:bold}
 #trackInfo{display:block;margin:-4px 0 6px;color:#9aa1ad;font-size:12px}
 #menuBox #startBtn{width:100%;margin:16px 0 4px;padding:13px;font-size:20px;font-weight:bold;letter-spacing:1px}
