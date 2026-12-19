@@ -3,19 +3,21 @@
   console.log('main.js loaded (enhanced)');
   window._CAR_DEMO = window._CAR_DEMO || {};
 
-  let scene, camera, camera2, renderer, container, clock, ground, hemi, amb, sun;
+  let scene, camera, camera2, renderer, container, clock, ground, hemi, amb, sun, sky;
   const WORLD_SIZE = 700;
+  const SHADOWS = !(window.matchMedia && matchMedia('(pointer: coarse)').matches); // real shadows cost too much on phones
 
   // ---------------------------------------------------------------------------
   // Data: themes, tracks, cars
   // ---------------------------------------------------------------------------
   const THEMES = {
-    meadow: { ground: 0x6aa84f, sky: 0x9ecff3, fogDensity: 0.0025, hemi: 0.6, amb: 0.08, sun: 1.2, sunColor: 0xffffff, props: 'pine', leaf: 0x2f6b34 },
-    desert: { ground: 0xd9b26f, sky: 0xf0c98e, fogDensity: 0.0022, hemi: 0.7, amb: 0.1, sun: 1.3, sunColor: 0xfff0d0, props: 'rock', leaf: 0xa8744a },
-    snow:   { ground: 0xe9eff3, sky: 0xbdd2e2, fogDensity: 0.0035, hemi: 0.75, amb: 0.12, sun: 1.0, sunColor: 0xf2f6ff, props: 'pine', leaf: 0xdfe9ee },
-    night:  { ground: 0x2f4636, sky: 0x141c36, fogDensity: 0.003, hemi: 1.0, amb: 0.4, sun: 0.7, sunColor: 0x9db4ff, props: 'city', leaf: 0x000000 },
-    coast:  { ground: 0xe3cf9f, sky: 0x7fcff0, fogDensity: 0.0018, hemi: 0.8, amb: 0.12, sun: 1.35, sunColor: 0xfff3d6, props: 'palm', leaf: 0x2f9a4a },
-    canyon: { ground: 0xa8512f, sky: 0xe9a87a, fogDensity: 0.0024, hemi: 0.65, amb: 0.14, sun: 1.25, sunColor: 0xffd9b0, props: 'mesa', leaf: 0xc2693f }
+    // top: sky colour overhead (sky is the colour at the horizon), ridge: [height, colour] of the far hills painted on the sky, cap: colour of the tree tops
+    meadow: { ground: 0x6aa84f, sky: 0x9ecff3, top: 0x2f7fd6, ridge: [26, 0x3f7a55], fogDensity: 0.0025, hemi: 0.6, amb: 0.08, sun: 1.2, sunColor: 0xffffff, props: 'pine', leaf: 0x2f6b34 },
+    desert: { ground: 0xd9b26f, sky: 0xf0c98e, top: 0x5fa0d8, ridge: [16, 0xb9814a], fogDensity: 0.0022, hemi: 0.7, amb: 0.1, sun: 1.3, sunColor: 0xfff0d0, props: 'rock', leaf: 0xa8744a },
+    snow:   { ground: 0xe9eff3, sky: 0xbdd2e2, top: 0x5f8fc0, ridge: [48, 0x7f93a8], fogDensity: 0.0035, hemi: 0.75, amb: 0.12, sun: 1.0, sunColor: 0xf2f6ff, props: 'pine', leaf: 0x3f6b50, cap: 0xf4f8fb },
+    night:  { ground: 0x2f4636, sky: 0x141c36, top: 0x04060f, ridge: [40, 0x05070d], fogDensity: 0.003, hemi: 1.0, amb: 0.4, sun: 0.7, sunColor: 0x9db4ff, props: 'city', leaf: 0x000000 },
+    coast:  { ground: 0xe3cf9f, sky: 0x7fcff0, top: 0x1f78d0, ridge: [12, 0x3f8fa8], fogDensity: 0.0018, hemi: 0.8, amb: 0.12, sun: 1.35, sunColor: 0xfff3d6, props: 'palm', leaf: 0x2f9a4a },
+    canyon: { ground: 0xa8512f, sky: 0xe9a87a, top: 0x6f8fc8, ridge: [34, 0x8a3f25], fogDensity: 0.0024, hemi: 0.65, amb: 0.14, sun: 1.25, sunColor: 0xffd9b0, props: 'mesa', leaf: 0xc2693f }
   };
 
   // Each track is a closed Catmull-Rom curve through [x, z] points (metres), driven in this order.
@@ -172,6 +174,7 @@
     if ('outputColorSpace' in renderer && THREE.SRGBColorSpace !== undefined) renderer.outputColorSpace = THREE.SRGBColorSpace;
     if ('toneMapping' in renderer && THREE.ACESFilmicToneMapping !== undefined) renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = SHADOWS; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
     const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
     renderer.setSize(width, height);
@@ -197,17 +200,108 @@
     hemi = new THREE.HemisphereLight(0x87ceeb, 0x444444, 0.6); scene.add(hemi);
     amb = new THREE.AmbientLight(0xffffff, 0.08); scene.add(amb);
     sun = new THREE.DirectionalLight(0xffffff, 1.2);
-    sun.position.set(30, 80, 50);
-    scene.add(sun);
+    sun.position.copy(SUN_OFFSET);
+    sun.castShadow = SHADOWS; // the shadow area is a 90 m square that follows the car being drawn (see aimView)
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+    Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 400 });
+    scene.add(sun); scene.add(sun.target);
+  }
+
+  // tileable speckled texture (white with darker grains and soft patches), tinted by the material colour
+  function noiseTexture(seed, grain, metres) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const c = cv.getContext('2d'), r = rng(seed);
+    c.fillStyle = '#fff'; c.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 60; i++) { // soft patches, drawn 9 times so they wrap at the edges
+      const x = r() * 256, y = r() * 256, rad = 14 + r() * 34, a = r() * 0.1;
+      for (let ox = -256; ox <= 256; ox += 256) for (let oy = -256; oy <= 256; oy += 256) {
+        const g = c.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
+        g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2);
+      }
+    }
+    for (let i = 0; i < 9000; i++) { c.fillStyle = 'rgba(0,0,0,' + (r() * grain) + ')'; c.fillRect(r() * 256, r() * 256, 1 + r() * 2, 1 + r() * 2); }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.setScalar(1 / metres);
+    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   function createGround() {
-    ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_SIZE * 4, WORLD_SIZE * 4), new THREE.MeshStandardMaterial({ color: 0x6aa84f, roughness: 0.9, metalness: 0.01 }));
-    ground.rotation.x = -Math.PI / 2;
+    const size = WORLD_SIZE * 4, map = noiseTexture(3, 0.22, 1);
+    map.repeat.setScalar(size / 24);
+    ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x6aa84f, map, roughness: 0.9, metalness: 0.01 }));
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
     scene.add(ground);
   }
 
+  // sky dome with a painted texture: colour gradient, sun or moon, clouds or stars, far hills or a skyline
+  const SKY_W = 2048, SKY_H = 512, SKY_ARC = 0.55; // the dome reaches a little below the horizon (0.55 of a half turn)
+  function createSky() {
+    const cv = document.createElement('canvas'); cv.width = SKY_W; cv.height = SKY_H;
+    const tex = new THREE.CanvasTexture(cv);
+    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 48, 16, 0, Math.PI * 2, 0, Math.PI * SKY_ARC),
+      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
+    sky.renderOrder = -1; sky.frustumCulled = false;
+    scene.add(sky);
+  }
+
+  function paintSky(t) {
+    const cv = sky.material.map.image, c = cv.getContext('2d'), W = SKY_W, H = SKY_H, hz = H * 0.5 / SKY_ARC, r = rng(t.ground);
+    const css = (a, b, k) => '#' + new THREE.Color(a).lerp(new THREE.Color(b === undefined ? a : b), k || 0).getHexString();
+    const night = t.props === 'city';
+    const g = c.createLinearGradient(0, 0, 0, hz);
+    g.addColorStop(0, css(t.top)); g.addColorStop(0.55, css(t.top, t.sky, 0.55)); g.addColorStop(1, css(t.sky));
+    c.fillStyle = g; c.fillRect(0, 0, W, hz);
+    // sun or moon, in the direction the light comes from
+    const sx = W * (Math.atan2(SUN_OFFSET.z, -SUN_OFFSET.x) / (Math.PI * 2)), sy = H * Math.acos(SUN_OFFSET.y / Math.hypot(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z)) / (Math.PI * SKY_ARC);
+    const glow = c.createRadialGradient(sx, sy, 0, sx, sy, night ? 60 : 150);
+    glow.addColorStop(0, '#ffffff'); glow.addColorStop(night ? 0.2 : 0.09, '#ffffff'); glow.addColorStop(night ? 0.24 : 0.13, css(t.sunColor) + '66'); glow.addColorStop(1, css(t.sunColor) + '00');
+    c.fillStyle = glow; c.fillRect(sx - 150, sy - 150, 300, 300);
+    if (night) {
+      for (let i = 0; i < 900; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.2 + r() * 0.8) + ')'; c.fillRect(r() * W, r() * hz * 0.95, 1 + r(), 1 + r()); }
+    } else {
+      c.filter = 'blur(5px)'; c.fillStyle = 'rgba(255,255,255,0.55)';
+      for (let i = 0; i < 26; i++) { // clouds: flatter and smaller towards the horizon
+        const y = hz * (0.3 + r() * 0.62), k = 1.5 - y / hz, x = r() * W;
+        for (let j = 0; j < 6; j++) for (const ox of [-W, 0, W]) { c.beginPath(); c.ellipse(x + ox + (r() - 0.5) * 150 * k, y + (r() - 0.5) * 14 * k, (30 + r() * 50) * k, (8 + r() * 10) * k, 0, 0, Math.PI * 2); c.fill(); }
+      }
+      c.filter = 'none';
+    }
+    // far scenery in two layers, hazier the further away; whole-number wave counts make the ends meet
+    for (let layer = 0; layer < 2; layer++) {
+      const amp = t.ridge[0] * (layer ? 0.6 : 1), ph = [r() * 7, r() * 7, r() * 7, r() * 7];
+      c.fillStyle = css(t.sky, t.ridge[1], layer ? 0.75 : 0.4);
+      c.beginPath(); c.moveTo(0, H);
+      let h = 0;
+      for (let x = 0; x <= W; x += 2) {
+        const a = x / W * Math.PI * 2;
+        if (night) { if (x % 24 === 0) h = amp * (0.25 + r() * 0.75); } // skyline blocks
+        else {
+          h = amp * (0.45 + 0.3 * Math.sin(3 * a + ph[0]) + 0.2 * Math.sin(7 * a + ph[1]) + 0.12 * Math.sin(17 * a + ph[2]) + 0.06 * Math.sin(41 * a + ph[3]));
+          if (t.props === 'mesa') h = Math.round(h / 9) * 9; // flat-topped
+        }
+        c.lineTo(x, hz - Math.max(0, h)); if (night) c.lineTo(x + 2, hz - Math.max(0, h));
+      }
+      c.lineTo(W, H); c.fill();
+      if (night) for (let i = 0; i < 500; i++) { c.fillStyle = 'rgba(255,217,138,' + (0.3 + r() * 0.5) + ')'; c.fillRect(r() * W, hz - r() * amp * 0.3, 1.5, 1.5); }
+    }
+    sky.material.map.needsUpdate = true;
+  }
+
+  // before drawing a view: centre the sky and the sun's shadow area on that view's car
+  const SUN_OFFSET = { x: 45, y: 120, z: 75 };
+  function aimView(player) {
+    sky.position.set(player.camera.position.x, 0, player.camera.position.z);
+    const c = player.car ? player.car.obj.position : sky.position;
+    sun.target.position.set(c.x, 0, c.z); sun.position.copy(sun.target.position).add(SUN_OFFSET);
+    sun.target.updateMatrixWorld();
+  }
+
   function applyTheme(t) {
+    paintSky(t);
     ground.material.color.setHex(t.ground);
     scene.background.setHex(t.sky); scene.fog.color.setHex(t.sky); scene.fog.density = t.fogDensity;
     hemi.intensity = t.hemi; amb.intensity = t.amb; sun.intensity = t.sun; sun.color.setHex(t.sunColor);
@@ -263,17 +357,21 @@
   }
 
   // flat strip following the track between lateral offsets a and b; keep(i) selects segments
-  function ribbon(a, b, y, color, keep) {
-    const n = trackPts.length, pos = [], idx = [];
+  function ribbon(a, b, y, color, keep, map) {
+    const n = trackPts.length, pos = [], nor = [], uv = [], idx = [];
     for (let i = 0; i <= n; i++) {
       const p = trackPts[i % n], t = trackTan[i % n];
       pos.push(p.x + t.z * a, y, p.z - t.x * a, p.x + t.z * b, y, p.z - t.x * b);
-      if (i < n && (!keep || keep(i))) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      nor.push(0, 1, 0, 0, 1, 0); uv.push(a, i * trackDs, b, i * trackDs);
+      if (i < n && (!keep || keep(i))) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, map: map || null, roughness: 0.85, side: THREE.DoubleSide }));
+    mesh.receiveShadow = true;
     trackGroup.add(mesh);
   }
 
@@ -311,22 +409,35 @@
       else { const h = (12 + sp.s * 8) / 2; obstacles.push({ x, z, hx: h, hz: h }); }
     });
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const tint = new THREE.Color();
     const inst = (geo, mat, fn) => {
       const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
-      spots.forEach((s, i) => { fn(s, v, q, sc); m.compose(v, q, sc); mesh.setMatrixAt(i, m); });
-      mesh.instanceMatrix.needsUpdate = true; trackGroup.add(mesh);
+      spots.forEach((s, i) => { fn(s, v, q, sc); m.compose(v, q, sc); mesh.setMatrixAt(i, m); mesh.setColorAt(i, tint.setScalar(0.75 + (s.k * 7 % 1) * 0.5)); }); // each one a little lighter or darker
+      mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = mesh.receiveShadow = true; trackGroup.add(mesh);
     };
     const std = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.9 }, extra));
     if (theme.props === 'pine') {
       inst(new THREE.CylinderGeometry(0.35, 0.45, 2.4, 6), std(0x6b4a2b), (s, v, q, sc) => { v.set(s.pos.x, 1.2 * s.s, s.pos.z); q.identity(); sc.setScalar(s.s); });
-      inst(new THREE.ConeGeometry(2.4, 6, 7), std(theme.leaf), (s, v, q, sc) => { v.set(s.pos.x, 5.4 * s.s, s.pos.z); q.identity(); sc.setScalar(s.s); });
+      const cap = theme.cap === undefined ? theme.leaf : theme.cap; // three tiers of branches, the upper ones in the cap colour (snow)
+      [[2.7, 3.6, 3.6, theme.leaf], [2.1, 3.2, 5.5, cap], [1.4, 2.8, 7.2, cap]].forEach(([rad, h, y, col]) =>
+        inst(new THREE.ConeGeometry(rad, h, 8), std(col, { flatShading: true }), (s, v, q, sc) => { v.set(s.pos.x, y * s.s, s.pos.z); q.setFromAxisAngle(up, s.r); sc.setScalar(s.s); }));
     } else if (theme.props === 'palm') {
       inst(new THREE.CylinderGeometry(0.3, 0.5, 6, 6), std(0x8a6a43), (s, v, q, sc) => { v.set(s.pos.x, 3 * s.s, s.pos.z); q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (s.k - 0.5) * 0.25); sc.setScalar(s.s); });
-      inst(new THREE.SphereGeometry(2.6, 8, 5), std(theme.leaf), (s, v, q, sc) => { v.set(s.pos.x, 6.4 * s.s, s.pos.z); q.setFromAxisAngle(up, s.r); sc.set(s.s * 1.2, s.s * 0.45, s.s * 1.2); });
+      // crown: an open cone whose rim is pulled in at every other point, which leaves eight drooping fronds
+      const crown = new THREE.ConeGeometry(4.2, 2.2, 16, 1, true), cp = crown.attributes.position;
+      for (let i = 0; i < cp.count; i++) if (cp.getY(i) < 0 && Math.round(Math.atan2(cp.getX(i), cp.getZ(i)) / (Math.PI / 8) + 16) % 2) cp.setXYZ(i, cp.getX(i) * 0.12, 0.7, cp.getZ(i) * 0.12);
+      crown.computeVertexNormals();
+      inst(crown, std(theme.leaf, { side: THREE.DoubleSide, flatShading: true }), (s, v, q, sc) => { v.set(s.pos.x, 6.3 * s.s, s.pos.z); q.setFromAxisAngle(up, s.r); sc.setScalar(s.s); });
+      inst(new THREE.SphereGeometry(0.55, 6, 5), std(0x5a4326), (s, v, q, sc) => { v.set(s.pos.x, 6.6 * s.s, s.pos.z); q.identity(); sc.setScalar(s.s); });
     } else if (theme.props === 'rock') {
-      inst(new THREE.DodecahedronGeometry(2.2, 0), std(theme.leaf, { roughness: 1 }), (s, v, q, sc) => { v.set(s.pos.x, 0.9 * s.s, s.pos.z); q.setFromAxisAngle(up, s.r); sc.set(s.s * 1.4, s.s * (0.6 + s.k * 0.7), s.s); });
+      inst(new THREE.DodecahedronGeometry(2.2, 0), std(theme.leaf, { roughness: 1, flatShading: true }), (s, v, q, sc) => { v.set(s.pos.x, 0.9 * s.s, s.pos.z); q.setFromAxisAngle(up, s.r); sc.set(s.s * 1.4, s.s * (0.6 + s.k * 0.7), s.s); });
     } else if (theme.props === 'mesa') {
-      inst(new THREE.CylinderGeometry(0.8, 1, 1, 7), std(theme.leaf, { roughness: 1 }), (s, v, q, sc) => { const h = 12 + s.k * 34, w = 4 + s.s * 4; v.set(s.pos.x, h / 2, s.pos.z); q.setFromAxisAngle(up, s.r); sc.set(w, h, w); });
+      const cv = document.createElement('canvas'); cv.width = 4; cv.height = 128; // rock layers: bands of lighter and darker stone
+      const c = cv.getContext('2d'), r = rng(seed + 1);
+      for (let y = 0; y < 128;) { const h = 3 + Math.floor(r() * 9), g = Math.round(150 + r() * 105); c.fillStyle = 'rgb(' + g + ',' + g + ',' + g + ')'; c.fillRect(0, y, 4, h); y += h; }
+      const bands = new THREE.CanvasTexture(cv);
+      if ('colorSpace' in bands && THREE.SRGBColorSpace) bands.colorSpace = THREE.SRGBColorSpace;
+      inst(new THREE.CylinderGeometry(0.8, 1, 1, 7), std(theme.leaf, { roughness: 1, flatShading: true, map: bands }), (s, v, q, sc) => { const h = 12 + s.k * 34, w = 4 + s.s * 4; v.set(s.pos.x, h / 2, s.pos.z); q.setFromAxisAngle(up, s.r); sc.set(w, h, w); });
     } else {
       const mat = new THREE.MeshStandardMaterial({ map: windowTexture(), color: 0xbfc4d6, roughness: 0.8 });
       mat.emissive = new THREE.Color(0x555a6e); mat.emissiveMap = mat.map;
@@ -349,7 +460,7 @@
     const theme = THEMES[def.theme]; applyTheme(theme);
     const hw = def.halfWidth;
 
-    ribbon(-hw, hw, 0.02, 0x2b2b30);                                   // tarmac
+    ribbon(-hw, hw, 0.02, 0x4a4a52, null, noiseTexture(11, 0.28, 5));   // tarmac
     ribbon(hw, hw + 1.2, 0.025, 0xd22a2a, i => (i >> 1) % 2 === 0);    // kerbs, red
     ribbon(hw, hw + 1.2, 0.025, 0xf2f2f2, i => (i >> 1) % 2 === 1);    // kerbs, white
     ribbon(-hw - 1.2, -hw, 0.025, 0xd22a2a, i => (i >> 1) % 2 === 0);
@@ -369,9 +480,9 @@
     const line = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }));
     line.rotation.x = -Math.PI / 2; line.position.y = 0.035; gate.add(line);
     const postMat = new THREE.MeshStandardMaterial({ color: 0x333842, roughness: 0.6 });
-    [-1, 1].forEach(sd => { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), postMat); post.position.set(sd * (hw + 2), 3.5, 0); gate.add(post); });
+    [-1, 1].forEach(sd => { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), postMat); post.position.set(sd * (hw + 2), 3.5, 0); post.castShadow = true; gate.add(post); });
     const beam = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 4.6, 1.2, 0.6), new THREE.MeshStandardMaterial({ color: 0xd22a2a, roughness: 0.5, emissive: 0x330000 }));
-    beam.position.y = 7; gate.add(beam);
+    beam.position.y = 7; beam.castShadow = true; gate.add(beam);
     trackGroup.add(gate);
     [-1, 1].forEach(sd => { const off = sd * (hw + 2); obstacles.push({ x: p.x + t.z * off, z: p.z - t.x * off, r: 0.7 }); });
 
@@ -551,6 +662,7 @@
         ({ root, wheels } = createPrimitiveCar(playerIndex, player.color));
       }
     }
+    root.traverse(o => { if (o.isMesh) o.castShadow = true; });
     const outer = new THREE.Group(); outer.add(root);
     addGlow(outer, player);
     addNumberPlates(outer, cfg.plate, cfg.rearPlate || cfg.plate, 0.9, 0.22, cfg.length, 0.45);
@@ -1654,7 +1766,7 @@
   function init() {
     container = document.getElementById('canvas-container'); if (!container) { console.error('Missing canvas container'); return; }
     clock = new THREE.Clock();
-    createScene(); createCamera(); createRenderer(); createLights(); createGround(); initHud();
+    createScene(); createCamera(); createRenderer(); createLights(); createGround(); createSky(); initHud();
     buildTrack(sel.track);
     initMenu();
     initTouch();
@@ -1684,6 +1796,7 @@
     if (singleView()) {
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
+      aimView(players[0]);
       renderer.render(scene, camera);
       return;
     }
@@ -1691,9 +1804,11 @@
     renderer.setScissorTest(true);
     renderer.setViewport(0, 0, halfWidth, height);
     renderer.setScissor(0, 0, halfWidth, height);
+    aimView(players[0]);
     renderer.render(scene, camera);
     renderer.setViewport(halfWidth, 0, width - halfWidth, height);
     renderer.setScissor(halfWidth, 0, width - halfWidth, height);
+    aimView(players[1]);
     renderer.render(scene, camera2);
     renderer.setScissorTest(false);
   }
