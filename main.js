@@ -890,11 +890,10 @@
     const r = new THREE.Mesh(geo.clone(), plate(rear.replace(/-/g, ''), rear)); r.position.set(0, y, -length / 2 - 0.03); r.userData.owned = true; parent.add(r);
   }
 
-  // a ring in the player's colour round the car; on phones (no real shadows) also a soft dark patch under it
+  // on phones (no real shadows) a soft dark patch under the car
   let blobTex = null;
   function addGlow(root, player) {
     const flat = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.rotation.x = -Math.PI / 2; m.position.y = 0.05; m.userData.owned = true; root.add(m); return m; };
-    flat(new THREE.RingGeometry(2.35, 2.65, 48), new THREE.MeshBasicMaterial({ color: player.color, transparent: true, opacity: 0.75, depthWrite: false }));
     if (SHADOWS) return;
     if (!blobTex) {
       const cv = document.createElement('canvas'); cv.width = cv.height = 64;
