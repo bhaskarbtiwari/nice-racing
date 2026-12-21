@@ -27,6 +27,7 @@
     <div id="menu">
       <div id="menuBox">
         <h2>3D Racing</h2>
+        <div class="row" id="accountRow" style="display:none"><span><b id="accountName"></b><small id="accountStatus"></small></span><button id="accountBtn" type="button">Sign in</button></div>
         <div class="row"><span>Mode</span>
           <div class="seg" id="modeSeg"><button data-v="1" data-career class="on">Career</button><button data-v="1">1 Player</button><button data-v="2">2 Players</button><button data-v="3">Online</button></div>
         </div>
@@ -72,6 +73,20 @@
         <button class="tbtn tsm" data-k="handbrake" type="button">HB</button>
         <button class="tbtn tbrake" data-k="backward" type="button">BRAKE</button>
         <button class="tbtn tgas" data-k="forward" type="button">GAS</button>
+      </div>
+    </div>
+    <div id="signin">
+      <div id="signinBox">
+        <h2>Sign in</h2>
+        <p>Your career saves online by itself, so you can carry on from any device.</p>
+        <button id="signinGoogle" type="button">Continue with Google</button>
+        <div class="or">or with email</div>
+        <input id="signinEmail" type="email" placeholder="Email" autocomplete="email" />
+        <input id="signinPass" type="password" placeholder="Password (6 or more characters)" autocomplete="current-password" />
+        <div class="pair"><button id="signinEmailBtn" type="button">Sign in</button><button id="signinCreate" type="button">Create account</button></div>
+        <button id="signinReset" class="linkbtn" type="button">Forgot password?</button>
+        <div id="signinError" role="alert"></div>
+        <button id="signinClose" class="linkbtn" type="button">Cancel</button>
       </div>
     </div>
     <div id="credits">

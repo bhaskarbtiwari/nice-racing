@@ -131,7 +131,7 @@ body.touch #ui .hint,body.touch #resetBtn{display:none}
 
 /* ---- small screens: the menu fills the screen and scrolls ---- */
 html,body{overscroll-behavior:none}
-#menuBox,#pickerBox,#storeBox,#creditsBox,#overlayBox{touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#menuBox,#pickerBox,#storeBox,#signinBox,#creditsBox,#overlayBox{touch-action:pan-y;-webkit-overflow-scrolling:touch}
 #menuBox{max-height:94vh;overflow-y:auto}
 @media (max-width:820px),(max-height:560px){
   #menu{padding-left:0;justify-content:center;background:rgba(8,12,20,.9)}
@@ -172,3 +172,20 @@ body.touch #ui{left:8px;transform:none}
 #storeBox button{padding:9px 12px;font-size:14px;border:0;border-radius:6px;background:#ffd24a;color:#111;cursor:pointer}
 #storeBox button:disabled{background:#2a303d;color:#aab1be;cursor:default}
 #storeBack{margin-top:18px}
+
+/* ---- sign in ---- */
+#accountRow b{display:block;max-width:190px;overflow:hidden;text-overflow:ellipsis;color:#fff;font-size:13px}
+#accountRow small{display:block;color:#9aa1ad;font-size:11px}
+#menuBox #accountBtn{margin:0;padding:6px 12px}
+#signin{position:absolute;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(6,9,15,.88)}
+#signinBox{box-sizing:border-box;width:min(380px,94vw);max-height:92vh;overflow:auto;padding:22px 24px;border-radius:12px;background:#1c1f26;color:#fff;text-align:center}
+#signinBox h2{margin:0 0 6px;font-size:24px}
+#signinBox p{margin:0 0 16px;font-size:13px;color:#cfd3da}
+#signinBox button{width:100%;padding:10px;font-size:15px;border:0;border-radius:6px;background:#ffd24a;color:#111;cursor:pointer}
+#signinBox #signinGoogle{background:#fff;font-weight:bold}
+#signinBox .or{margin:14px 0 10px;font-size:12px;color:#8e96a5}
+#signinBox input{box-sizing:border-box;width:100%;margin:0 0 8px;padding:10px;border-radius:6px;border:1px solid #3a4150;background:#11141b;color:#fff;font-size:15px}
+#signinBox .pair{display:flex;gap:8px}
+#signinBox .pair button+button{background:#2a303d;color:#fff}
+#signinBox .linkbtn{width:auto;margin:10px auto 0;padding:0;display:block;background:none;color:#ffd24a;font-size:13px;text-decoration:underline}
+#signinError{min-height:18px;margin-top:10px;font-size:13px;color:#ff9a7a}

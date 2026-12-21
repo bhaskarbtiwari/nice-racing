@@ -118,15 +118,137 @@
   const LADDER = Object.keys(CARS).sort((a, b) => statsFor(a).top - statsFor(b).top || statsFor(a).accel - statsFor(b).accel); // slowest first
   const priceOf = id => { const i = LADDER.indexOf(id); return Math.round(400 * i * (1 + i / 19) / 50) * 50; };
   const CAREER_KEY = 'racing-career';
-  const career = loadCareer();
-  function loadCareer() {
-    let d = null;
-    try { d = JSON.parse(localStorage.getItem(CAREER_KEY)); } catch (e) { /* no storage or damaged data: start afresh */ }
+  const readLocal = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }; // no storage or damaged data: start afresh
+  const career = cleanCareer(readLocal(CAREER_KEY));
+  function cleanCareer(d) { // anything read from storage or the cloud goes through here
     const count = v => Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
     const owned = LADDER.filter((id, i) => i === 0 || (d && Array.isArray(d.owned) && d.owned.includes(id)));
     return { coins: count(d && d.coins), wins: count(d && d.wins), owned, car: d && owned.includes(d.car) ? d.car : owned[0] };
   }
-  function saveCareer() { try { localStorage.setItem(CAREER_KEY, JSON.stringify(career)); } catch (e) { /* private window: progress lasts until the page closes */ } }
+  // signed in, the career is kept per account (a local copy plus the cloud); signed out, it is the guest save on this device
+  const careerKey = () => CAREER_KEY + (account.user ? ':' + account.user.uid : '');
+  function saveCareer() {
+    try { localStorage.setItem(careerKey(), JSON.stringify(career)); } catch (e) { /* private window: progress lasts until the page closes */ }
+    if (account.user) queueCloudSave();
+  }
+  // switch to another save (signing in or out); the cars change at once unless a race is on
+  function useCareer(d) {
+    Object.assign(career, cleanCareer(d));
+    if (inCareer()) useCareerCars();
+    refreshMenuLabels(); if (storeOpen()) renderStore();
+    if (race.phase === 'menu') applySelection();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Accounts (Firebase). Signing in (Google, or email and password) keeps the career in the cloud document players/<uid>,
+  // so it follows the player to any device. Fill in FIREBASE_CONFIG from the Firebase console (Project settings > General >
+  // Your apps > Web app); these values are public by design, the Firestore rules in firestore.rules protect the saves.
+  // While apiKey is empty there is no sign-in and the career only saves on this device.
+  // ---------------------------------------------------------------------------
+  const FIREBASE_CONFIG = { apiKey: '', authDomain: '', projectId: '', appId: '' };
+  const FIREBASE_URL = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const account = { fb: null, user: null, loaded: false, timer: null, status: '' };
+  const firebaseOn = () => !!FIREBASE_CONFIG.apiKey;
+
+  function firebase() { // loads the Firebase library the first time it is needed
+    if (!account.fb) {
+      account.fb = Promise.all(['app', 'auth', 'firestore'].map(m => import(FIREBASE_URL + 'firebase-' + m + '.js'))).then(([app, auth, fs]) => {
+        const a = app.initializeApp(FIREBASE_CONFIG);
+        return { auth, fs, A: auth.getAuth(a), db: fs.getFirestore(a) };
+      });
+      account.fb.catch(() => { account.fb = null; });
+    }
+    return account.fb;
+  }
+
+  async function initAccounts() {
+    if (!firebaseOn()) return;
+    renderAccount();
+    try {
+      const f = await firebase();
+      f.auth.onAuthStateChanged(f.A, onUser); // also fires at start-up for a player who signed in before
+      f.auth.getRedirectResult(f.A).catch(showSignInError);
+    } catch (e) { console.warn('Sign-in could not load:', e); account.status = 'Sign-in is unavailable right now'; renderAccount(); }
+  }
+
+  async function onUser(u) {
+    account.user = u; account.loaded = false; clearTimeout(account.timer);
+    toggleSignIn(false);
+    if (!u) { account.status = ''; renderAccount(); useCareer(readLocal(CAREER_KEY)); return; }
+    account.status = 'Loading your save...'; renderAccount();
+    let data = null, ok = false;
+    try {
+      const f = await firebase(), snap = await f.fs.getDoc(f.fs.doc(f.db, 'players', u.uid));
+      data = snap.exists() ? snap.data() : career; ok = true; // a new account keeps the progress made before signing in
+    } catch (e) { console.warn('Could not load the online save:', e); data = readLocal(careerKey()) || career; }
+    if (account.user !== u) return; // signed out (or in as someone else) meanwhile
+    account.loaded = ok; // until the cloud save has been read, never write over it
+    account.status = ok ? 'Saved online' : 'Offline: progress saves on this device';
+    useCareer(data); saveCareer(); renderAccount();
+  }
+
+  function queueCloudSave() {
+    if (!account.loaded) return;
+    clearTimeout(account.timer);
+    const u = account.user, data = { coins: career.coins, wins: career.wins, owned: career.owned.slice(), car: career.car };
+    account.timer = setTimeout(async () => {
+      try {
+        const f = await firebase();
+        await f.fs.setDoc(f.fs.doc(f.db, 'players', u.uid), Object.assign(data, { updated: f.fs.serverTimestamp() }));
+        if (account.user === u) account.status = 'Saved online';
+      } catch (e) { console.warn('Could not save online:', e); if (account.user === u) account.status = 'Not saved online (offline?)'; }
+      renderAccount();
+    }, 800);
+  }
+
+  function renderAccount() {
+    const row = byId('accountRow'); if (!row) return;
+    row.style.display = firebaseOn() ? '' : 'none';
+    const u = account.user;
+    byId('accountName').textContent = u ? (u.displayName || u.email || 'Signed in') : 'Sign in to save online';
+    byId('accountStatus').textContent = account.status;
+    byId('accountBtn').textContent = u ? 'Sign out' : 'Sign in';
+  }
+
+  function toggleSignIn(open) {
+    const el = byId('signin'); if (!el) return;
+    el.style.display = open ? 'flex' : 'none';
+    if (open) { byId('signinError').textContent = ''; byId('signinPass').value = ''; }
+  }
+  const signInOpen = () => { const el = byId('signin'); return !!el && el.style.display === 'flex'; };
+
+  function showSignInError(e) {
+    const msg = {
+      'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'No account with that email. Press Create account.',
+      'auth/email-already-in-use': 'That email already has an account. Press Sign in.', 'auth/weak-password': 'The password needs at least 6 characters.',
+      'auth/invalid-email': 'That email address does not look right.', 'auth/missing-password': 'Type a password.', 'auth/too-many-requests': 'Too many tries. Wait a minute and try again.',
+      'auth/network-request-failed': 'No connection. Check the internet and try again.', 'auth/unauthorized-domain': 'This website is not on the authorized domains list in Firebase.',
+      'auth/operation-not-allowed': 'This sign-in method is not turned on in Firebase.'
+    }[e && e.code];
+    if (e && /popup-closed|cancelled-popup/.test(e.code)) return; // the player closed the Google window
+    console.warn('Sign-in failed:', e);
+    byId('signinError').textContent = msg || 'Sign-in failed. Please try again.';
+  }
+
+  async function signInWith(how) {
+    const email = byId('signinEmail').value.trim(), pass = byId('signinPass').value;
+    byId('signinError').textContent = '';
+    try {
+      const f = await firebase(), a = f.auth;
+      if (how === 'google') {
+        const provider = new a.GoogleAuthProvider();
+        try { await a.signInWithPopup(f.A, provider); } catch (e) { if (e.code === 'auth/popup-blocked') await a.signInWithRedirect(f.A, provider); else throw e; }
+      } else if (how === 'reset') {
+        if (!email) { byId('signinError').textContent = 'Type your email first.'; return; }
+        await a.sendPasswordResetEmail(f.A, email);
+        byId('signinError').textContent = 'Check your email for a link to set a new password.';
+      } else await (how === 'create' ? a.createUserWithEmailAndPassword : a.signInWithEmailAndPassword)(f.A, email, pass);
+    } catch (e) { showSignInError(e); }
+  }
+
+  async function signOutNow() {
+    try { const f = await firebase(); await f.auth.signOut(f.A); } catch (e) { console.warn('Sign-out failed:', e); }
+  }
   const rivalCar = () => LADDER[Math.min(career.wins, Math.max(...career.owned.map(id => LADDER.indexOf(id))))];
   function useCareerCars() { sel.car1 = career.car; sel.car2 = rivalCar(); }
   const inCareer = () => sel.mode === 1 && sel.career;
@@ -844,6 +966,7 @@
     if (e.repeat) return;
     const cr = document.getElementById('credits');
     if (e.code === 'Escape' && cr && cr.style.display === 'flex') { e.preventDefault(); cr.style.display = 'none'; }
+    else if (e.code === 'Escape' && signInOpen()) { e.preventDefault(); toggleSignIn(false); }
     else if (e.code === 'Escape' && storeOpen()) { e.preventDefault(); toggleStore(false); }
     else if (e.code === 'Escape' && pickerOpen()) { e.preventDefault(); togglePicker(false); }
     else if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); togglePause(); }
@@ -1405,6 +1528,9 @@
     click('trackBtn', () => togglePicker(true)); click('pickerBack', () => togglePicker(false));
     click('storeBtn', () => toggleStore(true)); click('storeBack', () => toggleStore(false));
     initOnlineMenu();
+    click('accountBtn', () => { if (account.user) signOutNow(); else toggleSignIn(true); });
+    click('signinGoogle', () => signInWith('google')); click('signinEmailBtn', () => signInWith('email'));
+    click('signinCreate', () => signInWith('create')); click('signinReset', () => signInWith('reset')); click('signinClose', () => toggleSignIn(false));
     click('creditsBtn', showCredits); click('creditsClose', () => { document.getElementById('credits').style.display = 'none'; });
     refreshMenuLabels();
   }
@@ -1947,6 +2073,7 @@
     buildTrack(sel.track);
     initMenu();
     initTouch();
+    initAccounts();
 
     window.addEventListener('resize', onWindowResize);
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
