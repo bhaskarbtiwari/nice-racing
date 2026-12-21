@@ -207,7 +207,7 @@
   // Scene
   // ---------------------------------------------------------------------------
   function createRenderer() {
-    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ antialias: SHADOWS, /* smooth edges on computers; too slow on phones */ powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     if ('outputColorSpace' in renderer && THREE.SRGBColorSpace !== undefined) renderer.outputColorSpace = THREE.SRGBColorSpace;
     if ('toneMapping' in renderer && THREE.ACESFilmicToneMapping !== undefined) renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -336,10 +336,89 @@
     const c = player.car ? player.car.obj.position : sky.position;
     sun.target.position.set(c.x, 0, c.z); sun.position.copy(sun.target.position).add(SUN_OFFSET);
     sun.target.updateMatrixWorld();
+    if (puffs) puffs.material.uniforms.scale.value = renderer.getDrawingBufferSize(new THREE.Vector2()).y / 2;
+  }
+
+  // car paint reflects the current track's sky: the painted sky and the ground colour are baked into a blurred environment map
+  let envRT = null;
+  const carMaterials = o => o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]).filter(m => m && m.userData.carPaint) : [];
+  function updateEnvironment(t) {
+    const pm = new THREE.PMREMGenerator(renderer), s = new THREE.Scene();
+    s.background = new THREE.Color(t.ground).multiplyScalar(0.6);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 12, 0, Math.PI * 2, 0, Math.PI * SKY_ARC), new THREE.MeshBasicMaterial({ map: sky.material.map, side: THREE.BackSide }));
+    s.add(dome);
+    const rt = pm.fromScene(s, 0.03);
+    pm.dispose(); dome.geometry.dispose(); dome.material.dispose();
+    if (envRT) envRT.dispose();
+    envRT = rt;
+    scene.traverse(o => carMaterials(o).forEach(m => { m.envMap = rt.texture; m.needsUpdate = true; }));
+  }
+  function shineCar(root) {
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
+        if (!m || !m.isMeshStandardMaterial || m.userData.carPaint) return;
+        m.userData.carPaint = true; m.envMap = envRT && envRT.texture; m.envMapIntensity = 0.7 - 0.4 * (m.metalness || 0); m.needsUpdate = true; // fully metallic paint would otherwise mirror the sky
+      });
+    });
+  }
+
+  // dust off the track and tyre smoke under the handbrake: one pool of soft points shared by every car
+  const PUFF_N = 240;
+  let puffs = null, puffNext = 0;
+  function createPuffs() {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const c = cv.getContext('2d'), g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.5, 'rgba(255,255,255,0.45)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PUFF_N * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(PUFF_N * 3), 3));
+    geo.setAttribute('life', new THREE.BufferAttribute(new Float32Array(PUFF_N).fill(1), 1));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: new THREE.CanvasTexture(cv) }, scale: { value: 400 } },
+      vertexShader: 'attribute float life; attribute vec3 color; varying float vLife; varying vec3 vColor; uniform float scale;' +
+        'void main() { vLife = life; vColor = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;' +
+        ' gl_PointSize = life >= 1.0 ? 0.0 : (1.2 + 4.0 * life) * scale / -mv.z; }',
+      fragmentShader: 'uniform sampler2D map; varying float vLife; varying vec3 vColor;' +
+        'void main() { float a = texture2D(map, gl_PointCoord).a * 0.8 * (1.0 - vLife); if (a < 0.01) discard; gl_FragColor = vec4(vColor, a); }',
+      transparent: true, depthWrite: false
+    });
+    puffs = new THREE.Points(geo, mat); puffs.frustumCulled = false; scene.add(puffs);
+    puffs.userData.vel = new Float32Array(PUFF_N * 3);
+  }
+  let puffTint = null;
+  function emitPuffs(player, dt) {
+    const st = player.state, obj = player.car.obj, sp = Math.abs(st.speed), ctl = player.controls;
+    const dust = !st.onTrack && sp > 4, smoke = ctl.handbrake && sp > 8 && st.onTrack;
+    if (!dust && !smoke) { player.puffAcc = 0; return; }
+    player.puffAcc = (player.puffAcc || 0) + dt * Math.min(40, 10 + sp);
+    puffTint = puffTint || new THREE.Color();
+    if (dust) puffTint.setHex(THEMES[TRACKS[currentTrack].theme].ground).multiplyScalar(0.85); else puffTint.setRGB(0.82, 0.82, 0.84);
+    const pos = puffs.geometry.attributes.position, col = puffs.geometry.attributes.color, life = puffs.geometry.attributes.life, vel = puffs.userData.vel;
+    const yaw = obj.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
+    for (; player.puffAcc >= 1; player.puffAcc--) {
+      const i = puffNext, side = i % 2 ? 0.85 : -0.85; puffNext = (puffNext + 1) % PUFF_N;
+      pos.setXYZ(i, obj.position.x - fx * 1.7 + fz * side, 0.35, obj.position.z - fz * 1.7 - fx * side);
+      col.setXYZ(i, puffTint.r, puffTint.g, puffTint.b); life.setX(i, 0);
+      vel[i * 3] = -fx * sp * 0.15 + (Math.random() - 0.5) * 2; vel[i * 3 + 1] = 0.8 + Math.random(); vel[i * 3 + 2] = -fz * sp * 0.15 + (Math.random() - 0.5) * 2;
+    }
+  }
+  function updatePuffs(dt, clear) {
+    if (!puffs) return;
+    const pos = puffs.geometry.attributes.position, life = puffs.geometry.attributes.life, vel = puffs.userData.vel, k = Math.exp(-2 * dt);
+    for (let i = 0; i < PUFF_N; i++) {
+      if (clear) { life.setX(i, 1); continue; }
+      const l = life.getX(i); if (l >= 1) continue;
+      life.setX(i, Math.min(1, l + dt / 1.4));
+      pos.setXYZ(i, pos.getX(i) + vel[i * 3] * dt, pos.getY(i) + vel[i * 3 + 1] * dt, pos.getZ(i) + vel[i * 3 + 2] * dt);
+      vel[i * 3] *= k; vel[i * 3 + 2] *= k;
+    }
+    pos.needsUpdate = true; life.needsUpdate = true; puffs.geometry.attributes.color.needsUpdate = true;
   }
 
   function applyTheme(t) {
-    paintSky(t);
+    paintSky(t); updateEnvironment(t);
     ground.material.color.setHex(t.ground);
     scene.background.setHex(t.sky); scene.fog.color.setHex(t.sky); scene.fog.density = t.fogDensity;
     hemi.intensity = t.hemi; amb.intensity = t.amb; sun.intensity = t.sun; sun.color.setHex(t.sunColor);
@@ -564,9 +643,20 @@
     const r = new THREE.Mesh(geo.clone(), plate(rear.replace(/-/g, ''), rear)); r.position.set(0, y, -length / 2 - 0.03); r.userData.owned = true; parent.add(r);
   }
 
+  // a ring in the player's colour round the car; on phones (no real shadows) also a soft dark patch under it
+  let blobTex = null;
   function addGlow(root, player) {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.6, 32), new THREE.MeshBasicMaterial({ color: player.color, transparent: true, opacity: 0.5, depthWrite: false }));
-    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.05; disc.userData.owned = true; root.add(disc);
+    const flat = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.rotation.x = -Math.PI / 2; m.position.y = 0.05; m.userData.owned = true; root.add(m); return m; };
+    flat(new THREE.RingGeometry(2.35, 2.65, 48), new THREE.MeshBasicMaterial({ color: player.color, transparent: true, opacity: 0.75, depthWrite: false }));
+    if (SHADOWS) return;
+    if (!blobTex) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+      const c = cv.getContext('2d'), g = c.createRadialGradient(32, 32, 6, 32, 32, 32);
+      g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+      blobTex = new THREE.CanvasTexture(cv);
+    }
+    const blob = flat(new THREE.PlaneGeometry(2.4, 5), new THREE.MeshBasicMaterial({ color: 0xffffff, map: blobTex, transparent: true, depthWrite: false }));
+    blob.position.y = 0.04; blob.material.userData.keepMap = true;
   }
 
   // built-in low-poly car, used as a choice and as a fallback when a model fails to load
@@ -701,6 +791,7 @@
       }
     }
     root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    shineCar(root);
     const outer = new THREE.Group(); outer.add(root);
     addGlow(outer, player);
     addNumberPlates(outer, cfg.plate, cfg.rearPlate || cfg.plate, 0.9, 0.22, cfg.length, 0.45);
@@ -715,7 +806,7 @@
     obj.traverse(o => {
       if (!o.isMesh || !(all || o.userData.owned)) return;
       if (o.geometry) o.geometry.dispose();
-      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (!m) return; if (m.map) m.map.dispose(); m.dispose(); });
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (!m) return; if (m.map && !m.userData.keepMap) m.map.dispose(); m.dispose(); });
     });
   }
 
@@ -968,6 +1059,7 @@
   function newRaceState() { return { lap: 0, cp: 3, lapStart: 0, last: null, best: null, finish: null, wrongWay: false }; }
 
   function resetPlayers() {
+    updatePuffs(0, true);
     players.forEach((p, i) => {
       if (p.car) placeOnGrid(p.car.obj, i === 0 && mode === 3 ? NET.mySlot : i);
       p.state.speed = 0; p.state.steering = 0; p.state.maxSpeed = p.state.baseMaxSpeed;
@@ -1851,7 +1943,7 @@
   function init() {
     container = document.getElementById('canvas-container'); if (!container) { console.error('Missing canvas container'); return; }
     clock = new THREE.Clock();
-    createScene(); createCamera(); createRenderer(); createLights(); createGround(); createSky(); initHud();
+    createScene(); createCamera(); createRenderer(); createLights(); createGround(); createSky(); createPuffs(); initHud();
     buildTrack(sel.track);
     initMenu();
     initTouch();
@@ -1913,7 +2005,8 @@
     if (!act.every(p => p.car)) return; // a car model is still loading
     if (race.phase === 'racing') race.time += dt;
     if (mode === 1 && race.phase === 'racing') aiDrive(players[1], dt);
-    act.forEach(p => updateCar(dt, p));
+    act.forEach(p => { updateCar(dt, p); if (p.car) emitPuffs(p, dt); });
+    updatePuffs(dt);
     if (mode === 3) collideRemotes(); else collideCars();
     if (race.phase !== 'racing') return;
     act.forEach(updateProgress);
