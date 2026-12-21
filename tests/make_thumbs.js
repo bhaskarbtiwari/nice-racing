@@ -20,7 +20,7 @@ const fs = require('fs'), path = require('path'), puppeteer = require('puppeteer
       const scene = new T.Scene(), cam = new T.PerspectiveCamera(28, 16 / 9, 0.1, 100), sun = new T.DirectionalLight(0xffffff, 3);
       sun.position.set(4, 8, 6); scene.add(sun, new T.HemisphereLight(0xffffff, 0x8890a0, 3));
       const car = D.car.obj.clone(true); car.position.set(0, 0, 0); car.rotation.set(0, 0, 0);
-      car.children.filter(o => o.material && o.material.transparent && !o.material.map).forEach(o => car.remove(o)); // the coloured ring
+      car.children.filter(o => o.material && o.material.transparent).forEach(o => car.remove(o)); // the coloured ring
       scene.add(car);
       const box = new T.Box3().setFromObject(car, true), c = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3()).length();
       cam.position.copy(c).add(new T.Vector3(0.75, 0.42, 1).normalize().multiplyScalar(size * 1.75)); cam.lookAt(c);

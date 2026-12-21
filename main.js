@@ -11,13 +11,14 @@
   // Data: themes, tracks, cars
   // ---------------------------------------------------------------------------
   const THEMES = {
+    // tuft: colour of the grass clumps by the track (none on snow), sea: water round the track, lamps: street lights and headlights
     // top: sky colour overhead (sky is the colour at the horizon), ridge: [height, colour] of the far hills painted on the sky, cap: colour of the tree tops
-    meadow: { ground: 0x6aa84f, sky: 0x9ecff3, top: 0x2f7fd6, ridge: [26, 0x3f7a55], fogDensity: 0.0025, hemi: 0.6, amb: 0.08, sun: 1.2, sunColor: 0xffffff, props: 'pine', leaf: 0x2f6b34 },
-    desert: { ground: 0xd9b26f, sky: 0xf0c98e, top: 0x5fa0d8, ridge: [16, 0xb9814a], fogDensity: 0.0022, hemi: 0.7, amb: 0.1, sun: 1.3, sunColor: 0xfff0d0, props: 'rock', leaf: 0xa8744a },
+    meadow: { ground: 0x6aa84f, sky: 0x9ecff3, top: 0x2f7fd6, ridge: [26, 0x3f7a55], fogDensity: 0.0025, hemi: 0.6, amb: 0.08, sun: 1.2, sunColor: 0xffffff, props: 'pine', leaf: 0x2f6b34, tuft: 0x4f8f36 },
+    desert: { ground: 0xd9b26f, sky: 0xf0c98e, top: 0x5fa0d8, ridge: [16, 0xb9814a], fogDensity: 0.0022, hemi: 0.7, amb: 0.1, sun: 1.3, sunColor: 0xfff0d0, props: 'rock', leaf: 0xa8744a, tuft: 0xb39554 },
     snow:   { ground: 0xe9eff3, sky: 0xbdd2e2, top: 0x5f8fc0, ridge: [48, 0x7f93a8], fogDensity: 0.0035, hemi: 0.75, amb: 0.12, sun: 1.0, sunColor: 0xf2f6ff, props: 'pine', leaf: 0x3f6b50, cap: 0xf4f8fb },
-    night:  { ground: 0x2f4636, sky: 0x141c36, top: 0x04060f, ridge: [40, 0x05070d], fogDensity: 0.003, hemi: 1.0, amb: 0.4, sun: 0.7, sunColor: 0x9db4ff, props: 'city', leaf: 0x000000 },
-    coast:  { ground: 0xe3cf9f, sky: 0x7fcff0, top: 0x1f78d0, ridge: [12, 0x3f8fa8], fogDensity: 0.0018, hemi: 0.8, amb: 0.12, sun: 1.35, sunColor: 0xfff3d6, props: 'palm', leaf: 0x2f9a4a },
-    canyon: { ground: 0xa8512f, sky: 0xe9a87a, top: 0x6f8fc8, ridge: [34, 0x8a3f25], fogDensity: 0.0024, hemi: 0.65, amb: 0.14, sun: 1.25, sunColor: 0xffd9b0, props: 'mesa', leaf: 0xc2693f }
+    night:  { ground: 0x2f4636, sky: 0x141c36, top: 0x04060f, ridge: [40, 0x05070d], fogDensity: 0.003, hemi: 1.0, amb: 0.4, sun: 0.7, sunColor: 0x9db4ff, props: 'city', leaf: 0x000000, tuft: 0x2d4a30, lamps: true },
+    coast:  { ground: 0xe3cf9f, sky: 0x7fcff0, top: 0x1f78d0, ridge: [12, 0x3f8fa8], fogDensity: 0.0018, hemi: 0.8, amb: 0.12, sun: 1.35, sunColor: 0xfff3d6, props: 'palm', leaf: 0x2f9a4a, tuft: 0x9aa860, sea: 0x1f7fae },
+    canyon: { ground: 0xa8512f, sky: 0xe9a87a, top: 0x6f8fc8, ridge: [34, 0x8a3f25], fogDensity: 0.0024, hemi: 0.65, amb: 0.14, sun: 1.25, sunColor: 0xffd9b0, props: 'mesa', leaf: 0xc2693f, tuft: 0x8f6a35 }
   };
 
   // Each track is a closed Catmull-Rom curve through [x, z] points (metres), driven in this order.
@@ -684,14 +685,133 @@
     }
   }
 
+  const glowTexture = (inner, outer) => { // soft white spot, transparent at the edge
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const c = cv.getContext('2d'), g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,' + inner + ')'); g.addColorStop(1, 'rgba(255,255,255,' + outer + ')');
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(cv);
+  };
+
+  // clumps of grass (or dry scrub) scattered beside the track: two crossed cut-out cards per clump, all in one draw call
+  function addTufts(def, theme, seed) {
+    if (theme.tuft === undefined) return;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const c = cv.getContext('2d'), r = rng(seed);
+    c.fillStyle = '#000'; c.fillRect(0, 0, 64, 64); // used as a cut-out mask (white = blade), so the blade colour never mixes with black at a distance
+    for (let i = 0; i < 14; i++) {
+      const x = 8 + r() * 48, lean = (r() - 0.5) * 22, h = 30 + r() * 32;
+      c.fillStyle = '#fff';
+      c.beginPath(); c.moveTo(x - 3, 64); c.lineTo(x + lean, 64 - h); c.lineTo(x + 3, 64); c.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    const pos = [], uv = [], idx = [];
+    // two upright cards at right angles, each drawn facing both ways (a double-sided card would be lit from below on its back)
+    [[1, 0], [0, 1], [-1, 0], [0, -1]].forEach(([ax, az], k) => {
+      pos.push(-0.7 * ax, 0, -0.7 * az, 0.7 * ax, 0, 0.7 * az, 0.7 * ax, 0.9, 0.7 * az, -0.7 * ax, 0.9, -0.7 * az);
+      uv.push(0, 0, 1, 0, 1, 1, 0, 1); idx.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(48).fill(0).map((v, i) => i % 3 === 1 ? 1 : 0), 3)); // lit like the ground
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+    const mat = new THREE.MeshStandardMaterial({ color: theme.tuft, alphaMap: tex, alphaTest: 0.5, roughness: 1 });
+    const n = trackPts.length, hw = def.halfWidth, spots = [];
+    for (let k = 0, tries = SHADOWS ? 2600 : 1200; k < tries; k++) { // fewer on phones
+      const i = Math.floor(r() * n), side = r() < 0.5 ? -1 : 1, off = side * (hw + 1.8 + Math.pow(r(), 1.6) * 45);
+      const p = trackPts[i], t = trackTan[i], x = p.x + t.z * off, z = p.z - t.x * off;
+      if (trackInfo({ x, z }).dist < hw + 1.6) continue;
+      spots.push([x, z, 0.6 + r() * 0.9, r() * Math.PI, 0.8 + r() * 0.4]);
+    }
+    const mesh = new THREE.InstancedMesh(geo, mat, spots.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
+    spots.forEach(([x, z, s, a, b], i) => {
+      m.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, a), new THREE.Vector3(s, s * (0.7 + b * 0.5), s));
+      mesh.setMatrixAt(i, m); mesh.setColorAt(i, tint.setScalar(b));
+    });
+    mesh.receiveShadow = true; trackGroup.add(mesh);
+  }
+
+  // Coastal Run: the sea, beyond the beach all round the track, with a line of surf; it mirrors the sky
+  let seaMap = null;
+  function addSea(theme) {
+    let ex = 0, ez = 0; trackPts.forEach(p => { ex = Math.max(ex, Math.abs(p.x)); ez = Math.max(ez, Math.abs(p.z)); });
+    seaMap = noiseTexture(5, 0.35, 1); seaMap.repeat.set(60, 60);
+    const ring = (a, b, mat, y) => {
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(a, b, 128, 1), mat);
+      mesh.rotation.x = -Math.PI / 2; mesh.scale.set(ex + 90, ez + 90, 1); mesh.position.y = y; mesh.receiveShadow = true; trackGroup.add(mesh); return mesh;
+    };
+    ring(1, 9, new THREE.MeshStandardMaterial({ color: theme.sea, map: seaMap, roughness: 0.15, metalness: 0.2, envMap: envRT && envRT.texture, envMapIntensity: 1.2 }), 0.12);
+    ring(0.985, 1.012, new THREE.MeshBasicMaterial({ color: 0xf4f8f6, transparent: true, opacity: 0.75, depthWrite: false }), 0.13).userData.surf = true;
+  }
+
+  // Night City: street lights along the track, each throwing a pool of warm light on the road
+  function addLamps(def) {
+    const n = trackPts.length, hw = def.halfWidth, every = Math.max(1, Math.round(38 / trackDs)), spots = [];
+    for (let i = 0, k = 0; i < n - every / 2; i += every, k++) {
+      const side = k % 2 ? 1 : -1, off = side * (hw + 2.4), p = trackPts[i], t = trackTan[i];
+      const x = p.x + t.z * off, z = p.z - t.x * off;
+      if (trackInfo({ x, z }).dist < hw + 1.8) continue; // inside of a tight bend
+      spots.push({ x, z, dx: -t.z * side, dz: t.x * side }); // dx, dz: towards the track
+      obstacles.push({ x, z, r: 0.35 });
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
+    const inst = (geo, mat, fn, shadow) => {
+      const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+      spots.forEach((s, i) => { fn(s); m.compose(v, q, one); mesh.setMatrixAt(i, m); });
+      mesh.castShadow = !!shadow; trackGroup.add(mesh);
+    };
+    const face = s => q.setFromAxisAngle(up, Math.atan2(s.dx, s.dz));
+    inst(new THREE.CylinderGeometry(0.1, 0.16, 7, 6), new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.6 }), s => { v.set(s.x, 3.5, s.z); q.identity(); }, true);
+    inst(new THREE.BoxGeometry(0.12, 0.12, 2), new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.6 }), s => { v.set(s.x + s.dx, 6.95, s.z + s.dz); face(s); }, true);
+    inst(new THREE.BoxGeometry(0.45, 0.14, 0.8), new THREE.MeshBasicMaterial({ color: 0xffe2a8 }), s => { v.set(s.x + s.dx * 1.9, 6.85, s.z + s.dz * 1.9); face(s); });
+    const pool = new THREE.MeshBasicMaterial({ color: 0xffc46a, map: glowTexture(0.75, 0), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const plane = new THREE.PlaneGeometry(14, 14); plane.rotateX(-Math.PI / 2);
+    inst(plane, pool, s => { v.set(s.x + s.dx * 3.5, 0.045, s.z + s.dz * 3.5); q.identity(); });
+  }
+
+  // skid marks on the tarmac under the handbrake or at full steering lock at speed: a ring of dark strips, oldest replaced first
+  const SKID_N = 900;
+  let skids = null, skidNext = 0;
+  function createSkids() {
+    const geo = new THREE.BufferGeometry(), idx = [];
+    for (let i = 0; i < SKID_N; i++) idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SKID_N * 12), 3)); geo.setIndex(idx);
+    skids = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x0c0c0e, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }));
+    skids.frustumCulled = false; skids.renderOrder = 1; trackGroup.add(skids);
+  }
+  function clearSkids() { if (!skids) return; skids.geometry.attributes.position.array.fill(0); skids.geometry.attributes.position.needsUpdate = true; players.forEach(p => { p.skid = null; }); }
+  function laySkids(player) {
+    const st = player.state, obj = player.car.obj, sp = Math.abs(st.speed);
+    const pace = Math.min(1, sp / st.baseMaxSpeed), lock = LOCK_MAX + ((st.lockMin ?? LOCK_MIN) - LOCK_MAX) * pace;
+    const sliding = st.onTrack && ((player.controls.handbrake && sp > 6) || (pace > 0.5 && Math.abs(st.steering) > 0.85 * lock));
+    if (!sliding || !skids) { player.skid = null; return; }
+    const fx = Math.sin(obj.rotation.y), fz = Math.cos(obj.rotation.y);
+    const wheels = [-0.8, 0.8].map(sd => [obj.position.x - fx * 1.3 + fz * sd, obj.position.z - fz * 1.3 - fx * sd]);
+    const last = player.skid;
+    if (last && Math.hypot(wheels[0][0] - last[0][0], wheels[0][1] - last[0][1]) < 0.7) return;
+    if (last) {
+      const pos = skids.geometry.attributes.position, w = 0.13;
+      wheels.forEach((a, k) => {
+        const b = last[k], i = skidNext; skidNext = (skidNext + 1) % SKID_N;
+        const dx = a[0] - b[0], dz = a[1] - b[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * w, nz = dx / l * w;
+        if (l > 3) return; // a jump (respawn): no strip
+        pos.setXYZ(i * 4, b[0] + nx, 0.036, b[1] + nz); pos.setXYZ(i * 4 + 1, b[0] - nx, 0.036, b[1] - nz);
+        pos.setXYZ(i * 4 + 2, a[0] - nx, 0.036, a[1] - nz); pos.setXYZ(i * 4 + 3, a[0] + nx, 0.036, a[1] + nz);
+      });
+      pos.needsUpdate = true;
+    }
+    player.skid = wheels;
+  }
+
   function buildTrack(key) {
     const def = TRACKS[key] || TRACKS.circuit;
     key = TRACKS[key] ? key : 'circuit';
     if (trackGroup) {
       scene.remove(trackGroup);
-      trackGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+      trackGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); if (o.material.alphaMap) o.material.alphaMap.dispose(); o.material.dispose(); } });
     }
     trackGroup = new THREE.Group(); scene.add(trackGroup);
+    seaMap = null; skids = null;
     obstacles = [];
     const s = samplePath(def);
     trackPts = s.pts; trackTan = s.tan; trackVmax = s.vmax; trackKappa = s.kappa; trackLength = s.length; trackDs = s.ds; trackHalfWidth = def.halfWidth;
@@ -726,6 +846,11 @@
     [-1, 1].forEach(sd => { const off = sd * (hw + 2); obstacles.push({ x: p.x + t.z * off, z: p.z - t.x * off, r: 0.7 }); });
 
     addProps(def, theme, key.length * 977 + 13);
+    addTufts(def, theme, key.length * 131 + 7);
+    if (theme.sea) addSea(theme);
+    if (theme.lamps) addLamps(def);
+    createSkids();
+    scene.traverse(o => { if (o.userData.headlight) o.visible = !!theme.lamps; });
     initMinimapTransform();
   }
 
@@ -899,6 +1024,20 @@
     return templates[id];
   }
 
+  let beamTex = null;
+  function headlightTexture() { // a fan of light, brightest near the car (the bottom of the texture)
+    if (beamTex) return beamTex;
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128;
+    const c = cv.getContext('2d');
+    for (let y = 0; y < 128; y++) {
+      const k = y / 127, half = 10 + 22 * (1 - k), a = 0.55 * Math.pow(k, 0.7);
+      const g = c.createLinearGradient(32 - half, 0, 32 + half, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,' + a + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(32 - half, y, half * 2, 1);
+    }
+    return (beamTex = new THREE.CanvasTexture(cv));
+  }
+
   async function makeCar(id, playerIndex, color) {
     if (id === null) return null; // no car for this slot (online play uses one local car)
     const cfg = CARS[id] || CARS[DEFAULT_CAR];
@@ -916,6 +1055,9 @@
     shineCar(root);
     const outer = new THREE.Group(); outer.add(root);
     addGlow(outer, player);
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 15), new THREE.MeshBasicMaterial({ color: 0xfff1c8, map: headlightTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.06, cfg.length / 2 + 7); beam.userData.owned = true; beam.userData.headlight = true; beam.material.userData.keepMap = true;
+    beam.visible = !!(currentTrack && THEMES[TRACKS[currentTrack].theme].lamps); outer.add(beam);
     addNumberPlates(outer, cfg.plate, cfg.rearPlate || cfg.plate, 0.9, 0.22, cfg.length, 0.45);
     outer.userData.rearLights = root.userData.rearLights;
     return { obj: outer, wheels };
@@ -1182,7 +1324,7 @@
   function newRaceState() { return { lap: 0, cp: 3, lapStart: 0, last: null, best: null, finish: null, wrongWay: false }; }
 
   function resetPlayers() {
-    updatePuffs(0, true);
+    updatePuffs(0, true); clearSkids();
     players.forEach((p, i) => {
       if (p.car) placeOnGrid(p.car.obj, i === 0 && mode === 3 ? NET.mySlot : i);
       p.state.speed = 0; p.state.steering = 0; p.state.maxSpeed = p.state.baseMaxSpeed;
@@ -2132,7 +2274,7 @@
     if (!act.every(p => p.car)) return; // a car model is still loading
     if (race.phase === 'racing') race.time += dt;
     if (mode === 1 && race.phase === 'racing') aiDrive(players[1], dt);
-    act.forEach(p => { updateCar(dt, p); if (p.car) emitPuffs(p, dt); });
+    act.forEach(p => { updateCar(dt, p); if (p.car) { emitPuffs(p, dt); laySkids(p); } });
     updatePuffs(dt);
     if (mode === 3) collideRemotes(); else collideCars();
     if (race.phase !== 'racing') return;
@@ -2155,6 +2297,7 @@
   function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, clock.getDelta());
+    if (seaMap && trackGroup && seaMap.image) { seaMap.offset.x += dt * 0.004; seaMap.offset.y += dt * 0.0025; }
     try { applyTilt(); step(dt); if (mode === 3) updateRemotes(dt); updateHud(); drawMinimap(); } catch (e) { console.error(e); }
     renderSplitScreen();
   }
