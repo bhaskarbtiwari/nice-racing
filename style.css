@@ -127,7 +127,7 @@ body.touch.in-menu #touch{display:none}
 body.touch .hud .speedo{bottom:calc(clamp(54px,15vw,92px) + 34px)}
 body.touch #minimap{left:auto;right:8px;bottom:auto;top:60px;transform:scale(.6);transform-origin:top right}
 body.touch #ui .hint,body.touch #resetBtn{display:none}
-#fsBtn{padding:2px 8px}
+#fsBtn,#soundBtn{padding:2px 8px}
 
 /* ---- small screens: the menu fills the screen and scrolls ---- */
 html,body{overscroll-behavior:none}

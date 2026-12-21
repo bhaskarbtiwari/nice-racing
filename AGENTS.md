@@ -32,7 +32,7 @@ Six tracks. A track is a closed curve through `points` ([x, z] metres) plus `hal
 - Tilt steering: the TILT button turns the phone into a steering wheel (`tilt`, `tiltDegrees`, `applyTilt` in `main.js`). It reads `deviceorientation`, needs https and, on iPhones, a motion permission asked from the tap. Whatever position the phone is in when a race starts counts as straight ahead (the ◎ button resets it). It sets `controls.steer` (analog, positive = left). Test with `_CAR_DEMO.touch` and synthetic `DeviceOrientationEvent`s
 
 ## Console API (`window._CAR_DEMO`)
-`start({mode, career, track, car1, car2, laps})` applies choices and starts a race. `step(dt)` advances the game without a browser frame. Also `net` (online state and helpers), `race`, `players`, `sel`, `tracks`, `cars`, `track()`, `checkTracks()`, `ai` (`skill`, `brake`), `career` (`state`, `ladder`, `priceOf`, `rivalCar`), `reset`, `showMenu`, `loadModel(name)`, `simulate`.
+`start({mode, career, track, car1, car2, laps})` applies choices and starts a race. `step(dt)` advances the game without a browser frame. Also `net` (online state and helpers), `race`, `players`, `sel`, `tracks`, `cars`, `track()`, `checkTracks()`, `ai` (`skill`, `brake`), `sound` (engine and tyre audio), `career` (`state`, `ladder`, `priceOf`, `rivalCar`), `reset`, `showMenu`, `loadModel(name)`, `simulate`.
 
 ## Controls
-1 player and online: WASD or arrow keys, Space handbrake, R or Enter back to track (in 1 player, player 2 is the computer; online, the other cars are other people). 2 players: P1 WASD, Space, R; P2 arrow keys, Right Shift, Enter. Esc or P: pause.
+1 player and online: WASD or arrow keys, Space handbrake, R or Enter back to track (in 1 player, player 2 is the computer; online, the other cars are other people). 2 players: P1 WASD, Space, R; P2 arrow keys, Right Shift, Enter. Esc or P: pause. M: sound on or off.

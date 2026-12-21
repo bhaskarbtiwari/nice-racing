@@ -783,7 +783,7 @@
   function laySkids(player) {
     const st = player.state, obj = player.car.obj, sp = Math.abs(st.speed);
     const pace = Math.min(1, sp / st.baseMaxSpeed), lock = LOCK_MAX + ((st.lockMin ?? LOCK_MIN) - LOCK_MAX) * pace;
-    const sliding = st.onTrack && ((player.controls.handbrake && sp > 6) || (pace > 0.5 && Math.abs(st.steering) > 0.85 * lock));
+    const sliding = player.sliding = st.onTrack && ((player.controls.handbrake && sp > 6) || (pace > 0.5 && Math.abs(st.steering) > 0.85 * lock));
     if (!sliding || !skids) { player.skid = null; return; }
     const fx = Math.sin(obj.rotation.y), fz = Math.cos(obj.rotation.y);
     const wheels = [-0.8, 0.8].map(sd => [obj.position.x - fx * 1.3 + fz * sd, obj.position.z - fz * 1.3 - fx * sd]);
@@ -1052,14 +1052,15 @@
     }
     root.traverse(o => { if (o.isMesh) o.castShadow = true; });
     shineCar(root);
-    const outer = new THREE.Group(); outer.add(root);
+    const outer = new THREE.Group(), body = new THREE.Group(); // body: the part that leans and pitches (the model and its plates)
+    body.add(root); outer.add(body);
     addGlow(outer, player);
     const beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 15), new THREE.MeshBasicMaterial({ color: 0xfff1c8, map: headlightTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.06, cfg.length / 2 + 7); beam.userData.owned = true; beam.userData.headlight = true; beam.material.userData.keepMap = true;
     beam.visible = !!(currentTrack && THEMES[TRACKS[currentTrack].theme].lamps); outer.add(beam);
-    addNumberPlates(outer, cfg.plate, cfg.rearPlate || cfg.plate, 0.9, 0.22, cfg.length, 0.45);
+    addNumberPlates(body, cfg.plate, cfg.rearPlate || cfg.plate, 0.9, 0.22, cfg.length, 0.45);
     outer.userData.rearLights = root.userData.rearLights;
-    return { obj: outer, wheels };
+    return { obj: outer, body, wheels };
   }
 
   // free what a removed car owned (its plates, glow disc and, for the built-in car, everything) so choosing cars again
@@ -1089,6 +1090,51 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Sound: an engine from three detuned oscillators that rev up through six gears, and tyre squeal from filtered noise when
+  // the car slides. Only the first local car is heard. Browsers allow sound only after a tap or key press, so it starts
+  // then; M or the speaker button mutes it, remembered on this device.
+  // ---------------------------------------------------------------------------
+  const sound = { ctx: null, on: true, eng: null, squeal: null, master: null };
+  try { sound.on = localStorage.getItem('racing-sound') !== 'off'; } catch (e) { /* no storage: sound on */ }
+  function initSound() {
+    if (sound.ctx) { if (sound.ctx.state === 'suspended') sound.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ctx = sound.ctx = new AC(), master = sound.master = ctx.createGain();
+    master.gain.value = sound.on ? 0.5 : 0; master.connect(ctx.destination);
+    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 600; filter.Q.value = 2.5;
+    const gain = ctx.createGain(); gain.gain.value = 0; filter.connect(gain); gain.connect(master);
+    const oscs = [['sawtooth', 1, 0.35], ['square', 0.5, 0.22], ['sawtooth', 2.02, 0.15]].map(([type, mul, vol]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; g.gain.value = vol; o.connect(g); g.connect(filter); o.start(); return { o, mul };
+    });
+    sound.eng = { oscs, filter, gain };
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), sg = ctx.createGain();
+    src.buffer = buf; src.loop = true; bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 5; sg.gain.value = 0;
+    src.connect(bp); bp.connect(sg); sg.connect(master); src.start();
+    sound.squeal = sg;
+  }
+  function updateSound() {
+    if (!sound.ctx || !sound.eng) return;
+    const p = players[0], st = p.state, t = sound.ctx.currentTime, set = (param, v, k) => param.setTargetAtTime(v, t, k || 0.05);
+    const live = !!p.car && race.phase !== 'menu' && !race.paused && !document.hidden;
+    const pace = Math.min(1, Math.abs(st.speed) / st.baseMaxSpeed), gear = Math.min(5, Math.floor(pace * 6)), inGear = pace * 6 - gear;
+    const gas = race.phase !== 'finished' && p.controls.forward ? 1 : 0;
+    const rpm = race.phase === 'countdown' ? (p.controls.forward ? 0.75 : 0.08) : 0.08 + 0.92 * (gear === 0 ? inGear : 0.4 + 0.6 * inGear);
+    const base = 28 + st.baseMaxSpeed * 3.6 / 9; // slow trucks sound deep, fast cars higher
+    sound.eng.oscs.forEach(({ o, mul }) => set(o.frequency, base * (1 + 2.4 * rpm) * mul, 0.04));
+    set(sound.eng.filter.frequency, 350 + 2600 * rpm * (0.45 + 0.55 * gas));
+    set(sound.eng.gain.gain, live ? 0.09 + 0.11 * gas + 0.05 * rpm : 0, 0.08);
+    set(sound.squeal.gain, live && p.sliding && race.phase === 'racing' ? 0.07 + 0.06 * pace : 0, 0.06);
+  }
+  function setSound(on) {
+    sound.on = on;
+    try { localStorage.setItem('racing-sound', on ? 'on' : 'off'); } catch (e) { /* not remembered */ }
+    if (sound.master) sound.master.gain.setTargetAtTime(on ? 0.5 : 0, sound.ctx.currentTime, 0.05);
+    const b = document.getElementById('soundBtn'); if (b) { b.innerHTML = on ? '&#x1F50A;' : '&#x1F507;'; b.title = on ? 'Sound on (M)' : 'Sound off (M)'; }
+  }
+
+  // ---------------------------------------------------------------------------
   // Input
   // ---------------------------------------------------------------------------
   const KEYMAP = {
@@ -1112,6 +1158,7 @@
     else if (e.code === 'Escape' && pickerOpen()) { e.preventDefault(); togglePicker(false); }
     else if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); togglePause(); }
     else if (e.code === 'KeyR') respawn(players[0]);
+    else if (e.code === 'KeyM') setSound(!sound.on);
     else if (e.code === 'Enter') { if (race.phase !== 'menu') { e.preventDefault(); respawn(players[mode === 1 ? 0 : 1]); } }
   }
 
@@ -1166,6 +1213,7 @@
     const c = player.car; if (!c) return;
     const state = player.state, obj = c.obj;
     const ctl = (player.race && player.race.finish != null) ? IDLE : player.controls;
+    const prevSpeed = state.speed;
 
     const info = trackInfo(obj.position);
     player.info = info;
@@ -1214,6 +1262,7 @@
       w.spin.rotation.x = (w.spin.rotation.x + step) % (Math.PI * 2);
       if (w.steer) w.steer.rotation.y = (WHEEL_MODE === 'static' || WHEEL_MODE === 'nosteer') ? 0 : c.visSteer;
     });
+    bodyMotion(c, state, prevSpeed, dt);
     const lights = obj.userData && obj.userData.rearLights;
     if (lights) {
       const braking = (ctl.backward || ctl.handbrake) ? 1.2 : 0;
@@ -1221,6 +1270,23 @@
     }
 
     updateCamera(player, dt);
+  }
+
+  // the body leans out of bends, dips its nose under braking, squats under power and shakes on grass. Each angle follows its
+  // target through a soft spring, so it overshoots a little and settles like a real suspension.
+  function bodyMotion(c, st, prevSpeed, dt) {
+    if (!c.body || dt <= 0) return;
+    const m = c.motion || (c.motion = { pitch: 0, roll: 0, vp: 0, vr: 0, t: 0 });
+    const accel = (st.speed - prevSpeed) / dt, lat = st.speed * st.speed * Math.tan(st.steering) / WHEELBASE;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sp = Math.abs(st.speed);
+    const rough = !st.onTrack && sp > 3 ? Math.min(1, sp / 15) : 0;
+    m.t += dt * sp;
+    const tp = clamp(-accel * 0.0022, -0.035, 0.05) + rough * 0.012 * Math.sin(m.t * 1.7);
+    const tr = clamp(lat * 0.0009, -0.055, 0.055) + rough * 0.014 * Math.sin(m.t * 2.3 + 1);
+    m.vp += ((tp - m.pitch) * 60 - m.vp * 9) * dt; m.pitch += m.vp * dt;
+    m.vr += ((tr - m.roll) * 60 - m.vr * 9) * dt; m.roll += m.vr * dt;
+    c.body.rotation.set(m.pitch, 0, m.roll);
+    c.body.position.y = rough * 0.03 * Math.abs(Math.sin(m.t * 1.3));
   }
 
   // Chase camera. It sits a fixed distance behind the car (a little further back at speed), so the car never slides around
@@ -1672,6 +1738,8 @@
     click('accountBtn', () => { if (account.user) signOutNow(); else toggleSignIn(true); });
     click('signinGoogle', () => signInWith('google')); click('signinEmailBtn', () => signInWith('email'));
     click('signinCreate', () => signInWith('create')); click('signinReset', () => signInWith('reset')); click('signinClose', () => toggleSignIn(false));
+    click('soundBtn', () => setSound(!sound.on)); setSound(sound.on);
+    window.addEventListener('pointerdown', initSound); window.addEventListener('keydown', initSound); // sound may start only after a tap or key
     click('creditsBtn', showCredits); click('creditsClose', () => { document.getElementById('credits').style.display = 'none'; });
     refreshMenuLabels();
   }
@@ -2297,7 +2365,7 @@
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, clock.getDelta());
     if (seaMap && trackGroup && seaMap.image) { seaMap.offset.x += dt * 0.004; seaMap.offset.y += dt * 0.0025; }
-    try { applyTilt(); step(dt); if (mode === 3) updateRemotes(dt); updateHud(); drawMinimap(); } catch (e) { console.error(e); }
+    try { applyTilt(); step(dt); if (mode === 3) updateRemotes(dt); updateHud(); drawMinimap(); updateSound(); } catch (e) { console.error(e); }
     renderSplitScreen();
   }
 
@@ -2305,7 +2373,7 @@
 
   // export API
   Object.assign(window._CAR_DEMO, {
-    update: updateCar, state: carState, reset: resetCar, step, race, players, ai: AI, tracks: TRACKS, cars: CARS, sel, career: { state: career, ladder: LADDER, priceOf, rivalCar },
+    update: updateCar, state: carState, reset: resetCar, step, race, players, ai: AI, tracks: TRACKS, cars: CARS, sel, sound, career: { state: career, ladder: LADDER, priceOf, rivalCar },
     start, checkTracks, showMenu, obstacles: () => obstacles, touch: { tilt, tiltDegrees, toggleTilt, setTilt, applyTilt },
     net: { NET, remotes, createRoom, joinRoom, leaveRoom, hostStartRace, tick: () => netTick(), updateRemotes: dt => updateRemotes(dt) },
     track: () => ({ points: trackPts, tangents: trackTan, halfWidth: trackHalfWidth, laps, vmax: trackVmax, ds: trackDs }),
