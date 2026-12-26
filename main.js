@@ -842,6 +842,12 @@
     [-1, 1].forEach(sd => { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), postMat); post.position.set(sd * (hw + 2), 3.5, 0); post.castShadow = true; gate.add(post); });
     const beam = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 4.6, 1.2, 0.6), new THREE.MeshStandardMaterial({ color: 0xd22a2a, roughness: 0.5, emissive: 0x330000 }));
     beam.position.y = 7; beam.castShadow = true; gate.add(beam);
+    const sv = document.createElement('canvas'); sv.width = 512; sv.height = 128;
+    const sx = sv.getContext('2d');
+    sx.fillStyle = '#ffd24a'; sx.fillRect(0, 0, 512, 128);
+    sx.fillStyle = '#111'; sx.font = 'bold 96px Arial'; sx.textAlign = 'center'; sx.textBaseline = 'middle'; sx.fillText('START', 256, 68);
+    const signMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sv) });
+    [-1, 1].forEach(sd => { const sign = new THREE.Mesh(new THREE.PlaneGeometry(7, 1.75), signMat); sign.position.set(0, 7, sd * 0.32); sign.rotation.y = sd < 0 ? Math.PI : 0; gate.add(sign); }); // readable from both sides
     trackGroup.add(gate);
     [-1, 1].forEach(sd => { const off = sd * (hw + 2); obstacles.push({ x: p.x + t.z * off, z: p.z - t.x * off, r: 0.7 }); });
 
