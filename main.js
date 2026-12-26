@@ -331,7 +331,7 @@
   // ---------------------------------------------------------------------------
   function createRenderer() {
     renderer = new THREE.WebGLRenderer({ antialias: SHADOWS, /* smooth edges on computers; too slow on phones */ powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, SHADOWS ? 2 : 1.5));
     if ('outputColorSpace' in renderer && THREE.SRGBColorSpace !== undefined) renderer.outputColorSpace = THREE.SRGBColorSpace;
     if ('toneMapping' in renderer && THREE.ACESFilmicToneMapping !== undefined) renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
@@ -339,6 +339,7 @@
     const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
     const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
     renderer.setSize(width, height);
+    if (SHADOWS) renderer.domElement.style.filter = 'saturate(1.15) contrast(1.06)';
     container.appendChild(renderer.domElement);
   }
 
@@ -392,7 +393,14 @@
   function createGround() {
     const size = WORLD_SIZE * 4, map = noiseTexture(3, 0.22, 1);
     map.repeat.setScalar(size / 24);
-    ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x6aa84f, map, roughness: 0.9, metalness: 0.01 }));
+    const geo = new THREE.PlaneGeometry(size, size, 160, 160), at = geo.attributes.position, shade = [];
+    for (let i = 0; i < at.count; i++) {
+      const x = at.getX(i), y = at.getY(i);
+      const k = 0.9 + 0.11 * Math.sin(x * 0.045 + Math.sin(y * 0.031) * 2) * Math.sin(y * 0.038 + Math.sin(x * 0.023) * 2) + 0.06 * Math.sin((x + y) * 0.011);
+      shade.push(k, k, k * 0.96);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(shade, 3));
+    ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x6aa84f, map, vertexColors: true, roughness: 0.9, metalness: 0.01 }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
     scene.add(ground);
   }
@@ -424,10 +432,13 @@
     if (night) {
       for (let i = 0; i < 900; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.2 + r() * 0.8) + ')'; c.fillRect(r() * W, r() * hz * 0.95, 1 + r(), 1 + r()); }
     } else {
-      c.filter = 'blur(5px)'; c.fillStyle = 'rgba(255,255,255,0.55)';
+      c.filter = 'blur(5px)';
       for (let i = 0; i < 26; i++) { // clouds: flatter and smaller towards the horizon
         const y = hz * (0.3 + r() * 0.62), k = 1.5 - y / hz, x = r() * W;
-        for (let j = 0; j < 6; j++) for (const ox of [-W, 0, W]) { c.beginPath(); c.ellipse(x + ox + (r() - 0.5) * 150 * k, y + (r() - 0.5) * 14 * k, (30 + r() * 50) * k, (8 + r() * 10) * k, 0, 0, Math.PI * 2); c.fill(); }
+        for (let j = 0; j < 9; j++) {
+          const px = x + (r() - 0.5) * 150 * k, py = y + (r() - 0.5) * 14 * k, rx = (26 + r() * 44) * k, ry = (8 + r() * 11) * k;
+          for (const ox of [-W, 0, W]) for (const [dy, f, fill] of [[ry * 0.45, 1, 'rgba(150,170,200,0.35)'], [0, 0.85, 'rgba(255,255,255,0.6)']]) { c.fillStyle = fill; c.beginPath(); c.ellipse(px + ox, py + dy, rx * f, ry * f, 0, 0, Math.PI * 2); c.fill(); }
+        }
       }
       c.filter = 'none';
     }
@@ -544,7 +555,7 @@
     paintSky(t); updateEnvironment(t);
     ground.material.color.setHex(t.ground);
     scene.background.setHex(t.sky); scene.fog.color.setHex(t.sky); scene.fog.density = t.fogDensity;
-    hemi.intensity = t.hemi; amb.intensity = t.amb; sun.intensity = t.sun; sun.color.setHex(t.sunColor);
+    hemi.intensity = t.hemi * 1.2; hemi.groundColor.setHex(t.ground).multiplyScalar(0.55); amb.intensity = t.amb; sun.intensity = t.sun * 1.35; sun.color.setHex(t.sunColor);
   }
 
   // ---------------------------------------------------------------------------
