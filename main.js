@@ -642,6 +642,7 @@
     pine: { near: 8, spread: 18, clear: 6 }, rock: { near: 8, spread: 18, clear: 6 }, palm: { near: 9, spread: 16, clear: 7 },
     mesa: { near: 16, spread: 45, clear: 12 }, city: { near: 16, spread: 22, clear: 14 }
   };
+  const PROP_SIZE = { pine: 1, rock: 2.4, palm: 1, mesa: 8, city: 14 };
   function addProps(def, theme, seed) {
     const rand = rng(seed), n = trackPts.length, hw = def.halfWidth, lay = PROP_LAYOUT[theme.props];
     const spots = [];
@@ -650,7 +651,8 @@
       const p = trackPts[i], t = trackTan[i];
       const pos = new THREE.Vector3(p.x + t.z * off, 0, p.z - t.x * off);
       if (trackInfo(pos).dist < hw + lay.clear) continue;
-      spots.push({ pos, s: 0.8 + rand() * 0.8, r: rand() * Math.PI * 2, k: rand() });
+      const sp = { pos, s: 0.8 + rand() * 0.8, r: rand() * Math.PI * 2, k: rand() }, size = PROP_SIZE[theme.props] * sp.s;
+      if (!obstacles.some(o => Math.hypot(o.x - pos.x, o.z - pos.z) < (o.r || 6) + size + 1)) spots.push(sp); // keep clear of the grandstand and tyre walls
     }
     spots.forEach(sp => { // what a car can hit
       const x = sp.pos.x, z = sp.pos.z;
@@ -780,6 +782,102 @@
     inst(plane, pool, s => { v.set(s.x + s.dx * 3.5, 0.045, s.z + s.dz * 3.5); q.identity(); });
   }
 
+  // grandstand with a crowd, a roof and flags beside the start straight, on whichever side has room; it is solid
+  let flags = [];
+  function addStand(def) {
+    const hw = def.halfWidth, len = 32, depth = 8, back = hw + 6, at = Math.round(20 / trackDs), p = trackPts[at], t = trackTan[at];
+    const side = [1, -1].find(sd => [-len / 2, 0, len / 2].every(a => [back, back + depth].every(b =>
+      trackInfo({ x: p.x + t.x * a + t.z * sd * b, z: p.z + t.z * a - t.x * sd * b }).dist > hw + 4)));
+    if (!side) return;
+    const mid = back + depth / 2, g = new THREE.Group();
+    g.position.set(p.x + t.z * side * mid, 0, p.z - t.x * side * mid);
+    g.rotation.y = Math.atan2(t.x, t.z) + (side < 0 ? Math.PI : 0); // the track is always towards local -x
+    for (let a = -len / 2 + 3; a <= len / 2 - 3; a += 3) obstacles.push({ x: g.position.x + t.x * a, z: g.position.z + t.z * a, r: depth / 2 });
+    const concrete = new THREE.MeshStandardMaterial({ color: 0xa3a7ae, roughness: 0.85 }), steel = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.5, metalness: 0.4 });
+    const box = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
+    for (let k = 0; k < 4; k++) box(2, 1 + 0.9 * k, len, -depth / 2 + 1 + 2 * k, (1 + 0.9 * k) / 2, 0, concrete); // tiers
+    box(0.3, 6.6, len, depth / 2, 3.3, 0, concrete);
+    const roof = box(depth + 1.5, 0.2, len + 1, -0.4, 7.4, 0, new THREE.MeshStandardMaterial({ color: 0xd22a2a, roughness: 0.6 }));
+    roof.rotation.z = -0.06;
+    for (let a = -len / 2; a <= len / 2; a += len / 4) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 7.4, 6), steel); post.position.set(-depth / 2 + 0.2, 3.7, a); post.castShadow = true; g.add(post); }
+    // advertising board along the front
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 64;
+    const c = cv.getContext('2d'), ads = [['#174a9c', '#fff', 'NICE RACING'], ['#ffd24a', '#111', 'TURBO OIL'], ['#d22a2a', '#fff', 'FAST TYRES'], ['#111', '#ffd24a', 'GO GO GO']];
+    c.font = 'bold 40px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    ads.forEach(([bg, fg, txt], i) => { c.fillStyle = bg; c.fillRect(i * 256, 0, 256, 64); c.fillStyle = fg; c.fillText(txt, i * 256 + 128, 34); });
+    const tex = new THREE.CanvasTexture(cv); if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(len, 1), new THREE.MeshBasicMaterial({ map: tex }));
+    board.position.set(-depth / 2 - 0.01, 0.5, 0); board.rotation.y = -Math.PI / 2; g.add(board);
+    // the crowd: a body and a head per seat, in shirt colours, with some empty seats
+    const r = rng(len * 31 + hw), seats = [];
+    for (let k = 0; k < 4; k++) for (const row of [0.5, 1.4]) for (let a = -len / 2 + 0.5; a < len / 2; a += 0.75) if (r() < 0.82) seats.push([-depth / 2 + 2 * k + row, 1 + 0.9 * k, a + (r() - 0.5) * 0.2, r()]);
+    const shirts = [0xd22a2a, 0x174a9c, 0xffd24a, 0xf2f2f2, 0x2f9a4a, 0xff7a1a, 0x222222, 0x8a3fc2], skin = [0xf1c9a5, 0xc68e62, 0x8d5a3b, 0xe0ac7e];
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const crowd = (geo, y, colours) => {
+      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), seats.length);
+      seats.forEach((s, i) => { mesh.setMatrixAt(i, m4.makeTranslation(s[0], s[1] + y, s[2])); mesh.setColorAt(i, col.setHex(colours[Math.floor(s[3] * 997) % colours.length])); });
+      mesh.castShadow = SHADOWS; g.add(mesh);
+    };
+    crowd(new THREE.BoxGeometry(0.42, 0.6, 0.38), 0.3, shirts);
+    crowd(new THREE.SphereGeometry(0.15, 8, 6), 0.76, skin);
+    // flags on poles along the back, waving (see waveFlags)
+    const flagCols = ['#d22a2a', '#174a9c', '#ffd24a', '#2f9a4a', '#ffffff'];
+    for (let i = 0; i < 5; i++) {
+      const a = -len / 2 + 2 + i * (len - 4) / 4;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 11, 6), steel); pole.position.set(depth / 2 + 0.3, 5.5, a); g.add(pole);
+      const geo = new THREE.PlaneGeometry(2.4, 1.4, 10, 1); geo.translate(1.2, 0, 0);
+      const flag = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: flagCols[i], roughness: 0.8, side: THREE.DoubleSide }));
+      flag.position.set(depth / 2 + 0.3, 10.2, a); flag.rotation.y = Math.PI / 2 + 0.6; flag.castShadow = true; g.add(flag);
+      flags.push({ geo, base: Float32Array.from(geo.attributes.position.array), phase: i * 1.7 });
+    }
+    trackGroup.add(g);
+  }
+  function waveFlags(time) {
+    flags.forEach(f => {
+      const at = f.geo.attributes.position, b = f.base;
+      for (let i = 0; i < at.count; i++) { const x = b[i * 3]; at.array[i * 3 + 2] = Math.sin(time * 5 + f.phase - x * 2.2) * 0.14 * x; }
+      at.needsUpdate = true; f.geo.computeVertexNormals();
+    });
+  }
+
+  // tyre walls on the outside of the tighter bends, where a car that runs wide ends up; every stack is solid
+  function addBarriers(def) {
+    const n = trackPts.length, hw = def.halfWidth, off = hw + 5, gap = Math.round(45 / trackDs), bend = [];
+    for (let i = 0; i < n; i++) bend.push(trackKappa[i] > 1 / 55);
+    const wide = bend.map((b, i) => [-2, -1, 0, 1, 2].some(d => bend[(i + d + n) % n])); // run each wall a little past the bend
+    const outer = i => { // a point beside sample i on the outside of the bend
+      const t = trackTan[i], a = trackTan[(i + n - 1) % n], b = trackTan[(i + 1) % n];
+      const sd = (b.x - a.x) * t.z - (b.z - a.z) * t.x > 0 ? -1 : 1, p = trackPts[i];
+      return { x: p.x + t.z * sd * off, z: p.z - t.x * sd * off, sd };
+    };
+    const spots = [];
+    for (let i = gap; i < n - gap; i++) {
+      if (!wide[i] || !wide[i + 1]) continue;
+      const a = outer(i), b = outer(i + 1);
+      if (a.sd !== b.sd) continue;
+      const len = Math.hypot(b.x - a.x, b.z - a.z), k = Math.max(1, Math.round(len / 0.95));
+      for (let j = 0; j < k; j++) {
+        const x = a.x + (b.x - a.x) * j / k, z = a.z + (b.z - a.z) * j / k;
+        if (trackInfo({ x, z }).dist < hw + 3) continue; // too close to another part of the track
+        spots.push({ x, z }); obstacles.push({ x, z, r: 0.45 });
+      }
+    }
+    if (!spots.length) return;
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const cv = document.createElement('canvas'); cv.width = 8; cv.height = 64;
+    const c = cv.getContext('2d'); c.fillStyle = '#1b1b1d'; c.fillRect(0, 0, 8, 64);
+    c.fillStyle = '#3a3a3e'; for (let y = 0; y < 64; y += 21) c.fillRect(0, y + 9, 8, 3); // the gaps between three stacked tyres
+    const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.95, 12, 1, true), new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cv), roughness: 0.95 }), spots.length);
+    const belt = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.47, 0.47, 0.3, 12, 1, true), new THREE.MeshStandardMaterial({ roughness: 0.7 }), spots.length);
+    const tops = new THREE.InstancedMesh(new THREE.CircleGeometry(0.45, 12).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x111113, roughness: 1 }), spots.length);
+    spots.forEach((s, i) => {
+      tyres.setMatrixAt(i, m4.makeTranslation(s.x, 0.475, s.z));
+      belt.setMatrixAt(i, m4.makeTranslation(s.x, 0.6, s.z)); belt.setColorAt(i, col.setHex(Math.floor(i / 3) % 2 ? 0xf2f2f2 : 0xd22a2a));
+      tops.setMatrixAt(i, m4.makeTranslation(s.x, 0.95, s.z));
+    });
+    [tyres, belt, tops].forEach(mesh => { mesh.castShadow = mesh.receiveShadow = true; trackGroup.add(mesh); });
+  }
+
   // skid marks on the tarmac under the handbrake or at full steering lock at speed: a ring of dark strips, oldest replaced first
   const SKID_N = 900;
   let skids = null, skidNext = 0;
@@ -822,7 +920,7 @@
       trackGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); if (o.material.alphaMap) o.material.alphaMap.dispose(); o.material.dispose(); } });
     }
     trackGroup = new THREE.Group(); scene.add(trackGroup);
-    seaMap = null; skids = null;
+    seaMap = null; skids = null; flags = [];
     obstacles = [];
     const s = samplePath(def);
     trackPts = s.pts; trackTan = s.tan; trackVmax = s.vmax; trackKappa = s.kappa; trackLength = s.length; trackDs = s.ds; trackHalfWidth = def.halfWidth;
@@ -862,6 +960,8 @@
     trackGroup.add(gate);
     [-1, 1].forEach(sd => { const off = sd * (hw + 2); obstacles.push({ x: p.x + t.z * off, z: p.z - t.x * off, r: 0.7 }); });
 
+    addStand(def);
+    addBarriers(def);
     addProps(def, theme, key.length * 977 + 13);
     addTufts(def, theme, key.length * 131 + 7);
     if (theme.sea) addSea(theme);
@@ -1508,7 +1608,7 @@
         '<div class="msg"></div><div class="speedo"><span class="kmh">0</span> km/h<div class="bar"><i></i></div></div>';
       el.style.setProperty('--accent', players[i].color);
       const q = s => el.querySelector(s);
-      hud[i] = { place: q('.place'), lap: q('.lap'), time: q('.time'), best: q('.best'), msg: q('.msg'), kmh: q('.kmh'), bar: q('.bar i') };
+      hud[i] = { place: q('.place'), lap: q('.lap'), time: q('.time'), best: q('.best'), msg: q('.msg'), kmh: q('.kmh'), bar: q('.bar i'), el };
     });
     overlayEl = document.getElementById('overlay');
     countdownEl = document.getElementById('countdown');
@@ -1540,6 +1640,7 @@
       h.best.textContent = 'Best lap ' + fmt(r.best);
       h.kmh.textContent = Math.round(kmh);
       h.bar.style.width = Math.min(100, kmh / (p.state.baseMaxSpeed * 3.6) * 100) + '%';
+      speedShade(h, kmh / (p.state.baseMaxSpeed * 3.6));
       h.msg.textContent = r.finish != null ? 'Finished ' + (i === ahead ? '1st' : '2nd') : r.wrongWay ? 'Wrong way' : (race.phase === 'racing' && !p.state.onTrack) ? 'Off track' : '';
     });
     if (countdownEl) countdownEl.textContent = race.phase === 'countdown' ? String(Math.ceil(race.countdown)) : (race.phase === 'racing' && race.time < 1) ? 'GO!' : '';
@@ -2089,6 +2190,12 @@
 
   function myRank() { const mine = score(players[0]); let rank = 1; Object.values(remotes).forEach(r => { if (r.sc > mine) rank++; }); return rank; }
 
+  // the edges of the view darken near top speed (style.css .hud uses --fast)
+  function speedShade(h, pace) {
+    const f = Math.max(0, Math.min(1, (pace - 0.7) / 0.3)).toFixed(2);
+    if (h.fast !== f) { h.fast = f; h.el.style.setProperty('--fast', f); }
+  }
+
   function updateHudOnline() {
     const h = hud[0], p = players[0], r = p.race;
     if (h && r) {
@@ -2099,6 +2206,7 @@
       h.best.textContent = 'Best lap ' + fmt(r.best);
       h.kmh.textContent = Math.round(kmh);
       h.bar.style.width = Math.min(100, kmh / (p.state.baseMaxSpeed * 3.6) * 100) + '%';
+      speedShade(h, kmh / (p.state.baseMaxSpeed * 3.6));
       h.msg.textContent = r.finish != null ? 'Finished ' + ordinal(rank) : r.wrongWay ? 'Wrong way' : (race.phase === 'racing' && !p.state.onTrack) ? 'Off track' : '';
     }
     if (countdownEl) countdownEl.textContent = race.phase === 'countdown' ? (race.hold ? 'Get ready' : String(Math.ceil(race.countdown))) : (race.phase === 'racing' && race.time < 1) ? 'GO!' : '';
@@ -2381,6 +2489,7 @@
   function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, clock.getDelta());
+    if (flags.length) waveFlags(performance.now() / 1000);
     if (seaMap && trackGroup && seaMap.image) { seaMap.offset.x += dt * 0.004; seaMap.offset.y += dt * 0.0025; }
     try { applyTilt(); step(dt); if (mode === 3) updateRemotes(dt); updateHud(); drawMinimap(); updateSound(); } catch (e) { console.error(e); }
     renderSplitScreen();

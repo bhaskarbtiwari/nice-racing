@@ -7,7 +7,7 @@ canvas{display:block}
 #ui{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:10;display:flex;gap:6px;align-items:center;padding:5px 10px;border-radius:6px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;white-space:nowrap}
 
 /* one HUD per half of the split screen */
-.hud{position:absolute;top:0;bottom:0;width:50%;z-index:6;pointer-events:none;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9)}
+.hud{position:absolute;top:0;bottom:0;width:50%;z-index:6;pointer-events:none;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9);background:radial-gradient(ellipse at 50% 55%,transparent 55%,rgba(0,0,0,calc(var(--fast,0)*.45)) 100%)}
 #hud1{left:0}
 #hud2{left:50%}
 .hud .stats{position:absolute;left:14px;top:50px;font-size:15px;line-height:1.5;font-variant-numeric:tabular-nums}
