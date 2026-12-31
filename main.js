@@ -291,6 +291,7 @@
   const WHEEL_MODE = new URLSearchParams(location.search).get('wheels') || 'full';
   const MAX_WHEEL_STEP = 0.2; // rad per frame (about 11 degrees): below half the gap between rim spokes, so the wheel never seems to turn backwards
   const LOCK_MAX = 0.55, LOCK_MIN = 0.08; // steering lock at standstill / at top speed (radians)
+  const STEER_FEEL = 0.75; // people steer with this share of the lock and wheel speed (gentler on keys); the computer driver uses the full amount
 
   const controls = { forward: false, backward: false, left: false, right: false, handbrake: false };
   const controls2 = { forward: false, backward: false, left: false, right: false, handbrake: false };
@@ -1351,8 +1352,8 @@
     // steering lock shrinks with speed so the car stays controllable at pace
     const steerInput = typeof ctl.steer === 'number' ? ctl.steer : (ctl.left ? 1 : 0) - (ctl.right ? 1 : 0); // keys are -1/0/1, the computer driver is smooth
     const pace = Math.min(1, Math.abs(state.speed) / state.baseMaxSpeed);
-    const lock = LOCK_MAX + ((state.lockMin ?? LOCK_MIN) - LOCK_MAX) * pace;
-    state.steering += (steerInput * lock - state.steering) * Math.min(1, (state.response ?? 6) * dt);
+    const feel = player.ai ? 1 : STEER_FEEL, lock = (LOCK_MAX + ((state.lockMin ?? LOCK_MIN) - LOCK_MAX) * pace) * feel;
+    state.steering += (steerInput * lock - state.steering) * Math.min(1, (state.response ?? 6) * feel * dt);
     obj.rotation.y += state.speed * Math.tan(state.steering) / WHEELBASE * dt;
 
     // move
