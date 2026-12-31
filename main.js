@@ -2301,7 +2301,7 @@
     const DOE = window.DeviceOrientationEvent;
     if (DOE && typeof DOE.requestPermission === 'function') {
       DOE.requestPermission().then(r => { if (r === 'granted') { setTilt(true); toast('Tilt on: hold the phone how you like, it counts as straight.'); } else toast('Motion access was refused. Allow it in the browser settings to steer by tilting.'); })
-        .catch(() => toast('Could not ask for motion access (it needs https).'));
+        .catch(() => toast(location.protocol === 'https:' ? 'Could not ask for motion access: tap TILT again.' : 'Could not ask for motion access (it needs https).'));
     } else { setTilt(true); toast('Tilt on: hold the phone how you like, it counts as straight.'); }
   }
 
@@ -2332,7 +2332,7 @@
     });
     const tap = (id, fn) => { const el = byId(id); if (el) el.addEventListener('pointerdown', e => { e.preventDefault(); fn(); }); };
     tap('tPause', togglePause);
-    tap('tTilt', toggleTilt);
+    const tb = byId('tTilt'); if (tb) tb.addEventListener('click', toggleTilt); // a full tap: iPhones only ask for motion access from one, not from a finger going down
     tap('tCenter', () => { if (tilt.angle !== null) { tilt.zero = tilt.angle; toast('Straight ahead set.'); } });
     tap('tReset', () => respawn(players[0]));
     const fs = byId('fsBtn');
